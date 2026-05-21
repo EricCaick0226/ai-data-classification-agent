@@ -32,7 +32,14 @@ def main():
     sys.path.insert(0, str(SRC_DIR))
 
     from llm_metrics import get_metrics, reset_metrics
-    from rules import load_rule_catalog
+    from rules import (
+        WIDE_MIN_CANDIDATE_SCORE,
+        _build_column_search_text,
+        _column_search_hints_key,
+        _score_rules,
+        _should_generate_search_hints,
+        load_rule_catalog,
+    )
 
     eval_df = _read_eval_input(args.input)
     eval_df = _slice_eval_input(
@@ -52,6 +59,20 @@ def main():
     )
     search_hints_prepare_seconds = time.perf_counter() - search_hints_started_at
     _print_search_hints_status(search_hints_status, search_hints_prepare_seconds)
+    if args.show_search_hints:
+        _print_search_hints_details(
+            eval_rows=eval_rows,
+            column_infos=column_infos,
+            rule_catalog=rule_catalog,
+            candidate_limit=args.candidate_limit,
+            helpers={
+                "build_column_search_text": _build_column_search_text,
+                "column_search_hints_key": _column_search_hints_key,
+                "score_rules": _score_rules,
+                "should_generate_search_hints": _should_generate_search_hints,
+                "wide_min_candidate_score": WIDE_MIN_CANDIDATE_SCORE,
+            },
+        )
 
     rows = []
     for (_, row), column_info in zip(eval_rows, column_infos):
@@ -127,6 +148,14 @@ def parse_args():
         "--output",
         default=None,
         help="Optional per-row candidate evaluation CSV output path.",
+    )
+    parser.add_argument(
+        "--show-search-hints",
+        action="store_true",
+        help=(
+            "Print fields that triggered search hints, the returned hints, "
+            "and the post-hint candidate rank."
+        ),
     )
     return parser.parse_args()
 
@@ -278,6 +307,115 @@ def _print_search_hints_status(status, elapsed_seconds):
         "elapsed={elapsed:.2f}s".format(elapsed=elapsed_seconds, **status),
         flush=True,
     )
+
+
+def _print_search_hints_details(
+    eval_rows,
+    column_infos,
+    rule_catalog,
+    candidate_limit,
+    helpers,
+):
+    build_column_search_text = helpers["build_column_search_text"]
+    column_search_hints_key = helpers["column_search_hints_key"]
+    score_rules = helpers["score_rules"]
+    should_generate_search_hints = helpers["should_generate_search_hints"]
+    wide_min_candidate_score = helpers["wide_min_candidate_score"]
+
+    details = []
+    for position, ((_, row), column_info) in enumerate(
+        zip(eval_rows, column_infos),
+        start=1,
+    ):
+        source_text = build_column_search_text(column_info)
+        scored_rules = score_rules(source_text, rule_catalog.classification_rules)
+        if not should_generate_search_hints(column_info, scored_rules):
+            continue
+
+        positive_candidates = [
+            (score, rule) for score, rule in scored_rules
+            if score >= wide_min_candidate_score
+        ]
+        key = column_search_hints_key(column_info)
+        hints = rule_catalog.search_hints_by_key.get(key, [])
+        candidates = rule_catalog.get_candidate_rules(
+            column_info,
+            limit=candidate_limit,
+        )
+        expected_path = _clean_value(row["expected_classification_path"])
+        candidate_paths = [
+            candidate["classification_path"]
+            for candidate in candidates
+        ]
+
+        details.append(
+            {
+                "position": position,
+                "table_name": column_info.get("table_name", ""),
+                "column_name": column_info.get("column_name", ""),
+                "description": column_info.get("column_description", ""),
+                "expected_path": expected_path,
+                "hints": hints,
+                "initial_top_score": positive_candidates[0][0]
+                if positive_candidates
+                else 0,
+                "initial_positive_count": len(positive_candidates),
+                "initial_top_5": [
+                    rule["classification_path"]
+                    for _, rule in positive_candidates[:5]
+                ],
+                "candidate_rank_after_hints": _candidate_rank(
+                    expected_path,
+                    candidate_paths,
+                ),
+                "top_5_after_hints": candidate_paths[:5],
+            }
+        )
+
+    print(f"\nSearch Hints Details: {len(details)} triggered fields")
+    if not details:
+        return
+
+    for detail in details:
+        print(
+            "- #{position} {table}.{column}: {description}".format(
+                position=detail["position"],
+                table=detail["table_name"],
+                column=detail["column_name"],
+                description=detail["description"],
+            )
+        )
+        print(f"  expected: {detail['expected_path']}")
+        print(
+            "  initial: top_score={score} positive_count={count}".format(
+                score=round(detail["initial_top_score"], 2),
+                count=detail["initial_positive_count"],
+            )
+        )
+        print(
+            "  hints: "
+            + (" | ".join(detail["hints"]) if detail["hints"] else "<empty>")
+        )
+        print(
+            "  rank_after_hints: "
+            + str(detail["candidate_rank_after_hints"])
+        )
+        print(
+            "  initial_top5: "
+            + (
+                " | ".join(detail["initial_top_5"])
+                if detail["initial_top_5"]
+                else "<empty>"
+            )
+        )
+        print(
+            "  top5_after_hints: "
+            + (
+                " | ".join(detail["top_5_after_hints"])
+                if detail["top_5_after_hints"]
+                else "<empty>"
+            )
+        )
 
 
 def _candidate_rank(expected_path, candidate_paths):

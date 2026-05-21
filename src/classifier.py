@@ -5,6 +5,7 @@ from llm_classifier import classify_column_with_llm, select_visible_candidate_ru
 
 
 CONFIDENCE_THRESHOLD = 0.7
+UNIQUE_CANDIDATE_AUTO_ACCEPT_MIN_SCORE = 6
 
 
 def classify_column(column_info, rule_catalog, confidence_threshold=CONFIDENCE_THRESHOLD):
@@ -174,6 +175,10 @@ def _build_unique_candidate_result(
         return None
 
     matched_rule = candidate_rules[0]
+    score = _to_float(matched_rule.get("program_match_score")) or 0
+    if score < UNIQUE_CANDIDATE_AUTO_ACCEPT_MIN_SCORE:
+        return None
+
     recommended_level = matched_rule.get("recommended_level", "")
     if not recommended_level:
         return None

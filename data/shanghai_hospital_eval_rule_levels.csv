@@ -1,0 +1,220 @@
+﻿table_name,column_name,column_type,column_description,expected_classification_path,expected_security_level,expected_review_required
+CDC_TB_KJK_LL,ZGYY,,可建卡履历信息 转归原因,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,ZGYS_CA,,可建卡履历信息 转归医生CA,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_KJK_LL,ZGYS_XM,,可建卡履历信息 转归医生姓名,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_KJK_LL,ZGYS_NO,,可建卡履历信息 转归医生工号,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_KJK_LL,ZG_SJ,,可建卡履历信息 时间,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_KJK_LL,ZGJG_DM,,可建卡履历信息 转归机构代码,主题资源 / 电子病历数据库 / 基础字典 / 医疗机构信息表,2级,False
+CDC_TB_KJK_LL,ZYTZFX,,可建卡履历信息 中医体质分型,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,ZXXFP,,可建卡履历信息 中心性肥胖,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,ZY,,可建卡履历信息 职业,基础资源 / 服务范围与对象 / 患者 / 患者信息,3级,False
+CDC_TB_KJK_LL,ZJLX,,可建卡履历信息 证件类型,基础资源 / 服务范围与对象 / 患者 / 患者信息,3级,False
+CDC_TB_KJK_LL,ZJHM,,可建卡履历信息 身份证号,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_KJK_LL,KJSBYWZLS,,可建卡履历信息 长期接受抗精神病药物和/或抗抑郁症药物治疗,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,ZRYS_CA,,可建卡履历信息 责任医生CA,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_KJK_LL,ZRYS_XM,,可建卡履历信息 医生姓名,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_KJK_LL,ZRYS_NO,,可建卡履历信息 责任医生工号,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_KJK_LL,ZCYS_CA,,可建卡履历信息 暂存医生CA,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_KJK_LL,ZCYS_XM,,可建卡履历信息 医生姓名,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_KJK_LL,ZCYS_NO,,可建卡履历信息 暂存医生工号,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_KJK_LL,ZC_SJ,,可建卡履历信息 时间,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_KJK_LL,YX_SJ,,可建卡履历信息 时间,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_KJK_LL,YWJZS,,可建卡履历信息 有无家族史,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,YSXG,,可建卡履历信息 饮食习惯,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,YJPL,,可建卡履历信息 饮酒频率,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,YLJG_DM,,可建卡履历信息 医疗机构代码,主题资源 / 电子病历数据库 / 基础字典 / 医疗机构信息表,2级,False
+CDC_TB_KJK_LL,YLBXLB,,可建卡履历信息 医疗保险类别,基础资源 / 服务范围与对象 / 患者 / 患者信息,3级,False
+CDC_TB_KJK_LL,YGXLGCTNBS,,可建卡履历信息 一过性类固醇糖尿病史,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,YW_CJFS,,可建卡履历信息 腰围采集方式,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,YW,,可建卡履历信息 腰围,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,XZYC,,可建卡履历信息 血脂异常,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,XY_CJFS,,可建卡履历信息 血压采集方式,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,XB,,可建卡履历信息 性别,基础资源 / 服务范围与对象 / 患者 / 患者信息,3级,False
+CDC_TB_KJK_LL,XM,,可建卡履历信息 姓名,基础资源 / 服务范围与对象 / 患者 / 患者信息,3级,False
+CDC_TB_KJK_LL,XYZT,,可建卡履历信息 吸烟状态,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,WHCD,,可建卡履历信息 文化程度,基础资源 / 服务范围与对象 / 患者 / 患者信息,3级,False
+CDC_TB_KJK_LL,WCQK,,可建卡履历信息 完成情况,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,TW_CJFS,,可建卡履历信息 臀围采集方式,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,TW,,可建卡履历信息 臀围,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,TZ_CJFS,,可建卡履历信息 体重采集方式,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,TZ,,可建卡履历信息 体重,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,TNBZDRQ,,可建卡履历信息 时间,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_KJK_LL,TNBS,,可建卡履历信息 糖尿病史,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,TNBQQZDRQ,,可建卡履历信息 时间,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_KJK_LL,TNBQQS,,可建卡履历信息 糖尿病前期既往史,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,TNBQQFX,,可建卡履历信息 糖尿病前期分型,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,TNBFX,,可建卡履历信息 糖尿病分型,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,SZY,,可建卡履历信息 舒张压,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,XYYC,,可建卡履历信息 收缩压介于130-139mmHg之间和/或舒张压介于85-89mmHg,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,SSY,,可建卡履历信息 收缩压,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,SF_JZSHFS,,可建卡履历信息 是否静坐生活方式,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,SF_HSCJTYHD,,可建卡履历信息 是否很少参加体育活动,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,SF_GLHD,,可建卡履历信息 是否规律活动,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,SG_CJFS,,可建卡履历信息 身高采集方式,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,SG,,可建卡履历信息 身高,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,RQFL,,可建卡履历信息 人群分类,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,QXYY,,可建卡履历信息 取消原因,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,QTMZ,,可建卡履历信息 其他民族,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,NCZS,,可建卡履历信息 脑卒中史,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,GLZT,,可建卡履历信息 目前管理状态,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,MBJG,,可建卡履历信息 目标机构,主题资源 / 电子病历数据库 / 基础字典 / 医疗机构信息表,2级,False
+CDC_TB_KJK_LL,MBDZ_XXDZ,,可建卡履历信息 地址,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_KJK_LL,MBDZ_XNG,,可建卡履历信息 目标地址-乡（镇、街道）,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_KJK_LL,MBDZ_XIA,,可建卡履历信息 目标地址-县（区）,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_KJK_LL,MBDZ_SHI,,可建卡履历信息 目标地址-市（地区）,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_KJK_LL,MBDZ_SHE,,可建卡履历信息 目标地址-省（自治区、直辖市）,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_KJK_LL,MBDZ_VLG,,可建卡履历信息 目标地址-居委会、村,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_KJK_LL,MZ,,可建卡履历信息 民族,基础资源 / 服务范围与对象 / 患者 / 患者信息,3级,False
+CDC_TB_KJK_LL,MCCXSJ,,可建卡履历信息 每次持续时间,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,ID,,可建卡履历信息 履历ID,业务资源 / 医疗服务(医院) / 临床服务 / 门急诊电子病历,4级,False
+CDC_TB_KJK_LL,LXRDH,,可建卡履历信息 联系人电话,基础资源 / 服务范围与对象 / 健康人 / 个人敏感信息,4级,False
+CDC_TB_KJK_LL,JDRSCS,,可建卡履历信息 巨大儿生产史,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,JZD_XXDZ,,可建卡履历信息 居住地址-地址文本,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_KJK_LL,JZD_XNG,,可建卡履历信息 居住地-乡（镇、街道）,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_KJK_LL,JZD_XIA,,可建卡履历信息 居住地-县（区）,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_KJK_LL,JZD_SHI,,可建卡履历信息 居住地-市（地区）,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_KJK_LL,JZD_SHE,,可建卡履历信息 居住地-省（自治区、直辖市）,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_KJK_LL,JZD_VLG,,可建卡履历信息 居住地-居委会、村,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_KJK_LL,JYKLX,,可建卡履历信息 就医卡类型,基础资源 / 服务范围与对象 / 患者 / 患者信息,3级,False
+CDC_TB_KJK_LL,JYKH,,可建卡履历信息 就医卡号,基础资源 / 服务范围与对象 / 患者 / 患者信息,3级,False
+CDC_TB_KJK_LL,JKFX,,可建卡履历信息 健康风险,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,JKYS_CA,,可建卡履历信息 建卡医生CA,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_KJK_LL,JKYS_XM,,可建卡履历信息 医生姓名,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_KJK_LL,JKYS_NO,,可建卡履历信息 建卡医生工号,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_KJK_LL,HDPC,,可建卡履历信息 活动频次,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,HY,,可建卡履历信息 婚姻,基础资源 / 服务范围与对象 / 患者 / 患者信息,3级,False
+CDC_TB_KJK_LL,HJD_XNG,,可建卡履历信息 户籍地-乡（镇、街道）,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_KJK_LL,HJD_XIA,,可建卡履历信息 户籍地-县（区）,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_KJK_LL,HJD_SHI,,可建卡履历信息 户籍地-市（地区）,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_KJK_LL,HJD_SHE,,可建卡履历信息 户籍地-省（自治区、直辖市）,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_KJK_LL,HJD_VLG,,可建卡履历信息 户籍地-居委会、村,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_KJK_LL,HJD_XXDZ,,可建卡履历信息 地址,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_KJK_LL,GLHDZL,,可建卡履历信息 规律活动种类,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,GLDXLX,,可建卡履历信息 管理对象类型,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,GXYZDRQ,,可建卡履历信息 时间,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_KJK_LL,GXYS,,可建卡履历信息 高血压史,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,GXYFX,,可建卡履历信息 高血压分型,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,FCS,,可建卡履历信息 房颤史,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,DNLCZHZS,,可建卡履历信息 多囊卵巢综合征史,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,DMZYYHXXNXGBS,,可建卡履历信息 动脉粥样硬化性心脑血管病史,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,DJ_SJ,,可建卡履历信息 时间,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_KJK_LL,CYZK,,可建卡履历信息 从业状况,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,CREATE_DATE,,可建卡履历信息 时间,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_KJK_LL,CS_RQ,,可建卡履历信息 出生日期,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_KJK_LL,CCHFP,,可建卡履历信息 超重或肥胖,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,BRYDDH,,可建卡履历信息 本人移动电话,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_KJK_LL,BRGDDH,,可建卡履历信息 本人固定电话,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_KJK_LL,BZ,,可建卡履历信息 备注,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,BACK3,,可建卡履历信息 保留字段3,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_KJK_LL,BACK2,,可建卡履历信息 保留字段2,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_KJK_LL,BACK1,,可建卡履历信息 保留字段1,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_KJK_LL,TIAS,,可建卡履历信息 TIA史,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_KJK_LL,BMI,,可建卡履历信息 BMI,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,BACK1,,下推慢病登记表单 保留字段1,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_XT_MBDJ,BACK2,,下推慢病登记表单 保留字段2,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_XT_MBDJ,BACK3,,下推慢病登记表单 保留字段3,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_XT_MBDJ,BMI,,下推慢病登记表单 BMI,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,BRGDDH,,下推慢病登记表单 本人固定电话,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_XT_MBDJ,BRYDDH,,下推慢病登记表单 本人移动电话,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_XT_MBDJ,BZ,,下推慢病登记表单 备注,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,CCHFP,,下推慢病登记表单 超重或肥胖,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,CREATE_CA,,下推慢病登记表单 创建者CA,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_XT_MBDJ,CREATE_DATE,,下推慢病登记表单 时间,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_XT_MBDJ,CREATE_NAME,,下推慢病登记表单 创建者,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_XT_MBDJ,CREATE_NO,,下推慢病登记表单 创建者工号,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_XT_MBDJ,CREATE_ORG,,下推慢病登记表单 创建机构代码,主题资源 / 电子病历数据库 / 基础字典 / 医疗机构信息表,2级,False
+CDC_TB_XT_MBDJ,CS_RQ,,下推慢病登记表单 出生日期,基础资源 / 服务范围与对象 / 患者 / 患者信息,3级,False
+CDC_TB_XT_MBDJ,CYZK,,下推慢病登记表单 从业状况,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,DJ_SJ,,下推慢病登记表单 时间,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_XT_MBDJ,DMZYYHXXNXGBS,,下推慢病登记表单 动脉粥样硬化性心脑血管病史,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,DNLCZHZS,,下推慢病登记表单 多囊卵巢综合征史,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,FCS,,下推慢病登记表单 房颤史,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,GLDXLX,,下推慢病登记表单 管理对象类型,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,GLHDZL,,下推慢病登记表单 规律活动种类,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,GLZT,,下推慢病登记表单 目前管理状态,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,GPRQ,,下推慢病登记表单 时间,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_XT_MBDJ,GPYSNO,,下推慢病登记表单 签约医生工号,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_XT_MBDJ,GPYSXM,,下推慢病登记表单 签约医生姓名,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_XT_MBDJ,GXYFX,,下推慢病登记表单 高血压分型,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,GXYS,,下推慢病登记表单 高血压史,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,GXYZDRQ,,下推慢病登记表单 时间,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_XT_MBDJ,HDPC,,下推慢病登记表单 活动频次,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,HJD_SHE,,下推慢病登记表单 户籍地-省（自治区、直辖市）,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_XT_MBDJ,HJD_SHI,,下推慢病登记表单 户籍地-市（地区）,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_XT_MBDJ,HJD_VLG,,下推慢病登记表单 户籍地-居委会、村,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_XT_MBDJ,HJD_XIA,,下推慢病登记表单 户籍地-县（区）,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_XT_MBDJ,HJD_XNG,,下推慢病登记表单 户籍地-乡（镇、街道）,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_XT_MBDJ,HJD_XXDZ,,下推慢病登记表单 户籍地-地址文本,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_XT_MBDJ,HY,,下推慢病登记表单 婚姻,基础资源 / 服务范围与对象 / 患者 / 患者信息,3级,False
+CDC_TB_XT_MBDJ,JDRSCS,,下推慢病登记表单 巨大儿生产史,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,JKFX,,下推慢病登记表单 健康风险,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,JKYS_CA,,下推慢病登记表单 建卡医生CA,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_XT_MBDJ,JKYS_NO,,下推慢病登记表单 建卡医生工号,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_XT_MBDJ,JKYS_XM,,下推慢病登记表单 医生姓名,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_XT_MBDJ,JYKH,,下推慢病登记表单 就医卡号,基础资源 / 服务范围与对象 / 患者 / 患者信息,3级,False
+CDC_TB_XT_MBDJ,JYKLX,,下推慢病登记表单 就医卡类型,基础资源 / 服务范围与对象 / 患者 / 患者信息,3级,False
+CDC_TB_XT_MBDJ,JZD_SHE,,下推慢病登记表单 居住地-省（自治区、直辖市）,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_XT_MBDJ,JZD_SHI,,下推慢病登记表单 居住地-市（地区）,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_XT_MBDJ,JZD_VLG,,下推慢病登记表单 居住地-居委会、村,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_XT_MBDJ,JZD_XIA,,下推慢病登记表单 居住地-县（区）,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_XT_MBDJ,JZD_XNG,,下推慢病登记表单 居住地-乡（镇、街道）,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_XT_MBDJ,JZD_XXDZ,,下推慢病登记表单 居住地址-地址文本,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_XT_MBDJ,KJSBYWZLS,,下推慢病登记表单 长期接受抗精神病药物和/或抗抑郁症药物治疗,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,LXRDH,,下推慢病登记表单 联系人电话,基础资源 / 服务范围与对象 / 健康人 / 个人敏感信息,4级,False
+CDC_TB_XT_MBDJ,MBGLBH,,下推慢病登记表单 慢病管理编号,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,MCCXSJ,,下推慢病登记表单 每次持续时间,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,MZ,,下推慢病登记表单 民族,基础资源 / 服务范围与对象 / 患者 / 患者信息,3级,False
+CDC_TB_XT_MBDJ,NCZS,,下推慢病登记表单 脑卒中史,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,QTMZ,,下推慢病登记表单 其他民族,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,RKSJ,,下推慢病登记表单 时间,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_XT_MBDJ,RQFL,,下推慢病登记表单 人群分类,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,SF_GLHD,,下推慢病登记表单 是否规律活动,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,SF_HSCJTYHD,,下推慢病登记表单 是否很少参加体育活动,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,SF_JZSHFS,,下推慢病登记表单 是否静坐生活方式,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,SG,,下推慢病登记表单 身高,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,SG_CJFS,,下推慢病登记表单 身高采集方式,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,SSY,,下推慢病登记表单 收缩压,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,SZY,,下推慢病登记表单 舒张压,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,TIAS,,下推慢病登记表单 TIA史,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,TNBFX,,下推慢病登记表单 糖尿病分型,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,TNBQQFX,,下推慢病登记表单 糖尿病前期分型,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,TNBQQS,,下推慢病登记表单 糖尿病前期既往史,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,TNBQQZDRQ,,下推慢病登记表单 时间,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_XT_MBDJ,TNBS,,下推慢病登记表单 糖尿病史,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,TNBZDRQ,,下推慢病登记表单 时间,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_XT_MBDJ,TZ,,下推慢病登记表单 体重,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,TZ_CJFS,,下推慢病登记表单 体重采集方式,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,UPDATE_CA,,下推慢病登记表单 更新者CA,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_XT_MBDJ,UPDATE_DATE,,下推慢病登记表单 时间,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_XT_MBDJ,UPDATE_NAME,,下推慢病登记表单 更新者CA,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_XT_MBDJ,UPDATE_NO,,下推慢病登记表单 更新者工号,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_XT_MBDJ,UPDATE_ORG,,下推慢病登记表单 更新机构代码,主题资源 / 电子病历数据库 / 基础字典 / 医疗机构信息表,2级,False
+CDC_TB_XT_MBDJ,WHCD,,下推慢病登记表单 文化程度,基础资源 / 服务范围与对象 / 患者 / 患者信息,3级,False
+CDC_TB_XT_MBDJ,XB,,下推慢病登记表单 性别,基础资源 / 服务范围与对象 / 患者 / 患者信息,3级,False
+CDC_TB_XT_MBDJ,XH,,下推慢病登记表单 序号,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,XM,,下推慢病登记表单 姓名,基础资源 / 服务范围与对象 / 患者 / 患者信息,3级,False
+CDC_TB_XT_MBDJ,XYYC,,下推慢病登记表单 收缩压介于130-139mmHg之间和/或舒张压介于85-89mmHg,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,XYZT,,下推慢病登记表单 吸烟状态,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,XY_CJFS,,下推慢病登记表单 血压采集方式,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,XZYC,,下推慢病登记表单 血脂异常,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,YGXLGCTNBS,,下推慢病登记表单 一过性类固醇糖尿病史,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,YJPL,,下推慢病登记表单 饮酒频率,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,YLBXLB,,下推慢病登记表单 医疗保险类别,基础资源 / 服务范围与对象 / 患者 / 患者信息,3级,False
+CDC_TB_XT_MBDJ,YLJG_DM,,下推慢病登记表单 医疗机构代码,主题资源 / 电子病历数据库 / 基础字典 / 医疗机构信息表,2级,False
+CDC_TB_XT_MBDJ,YSXG,,下推慢病登记表单 饮食习惯,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,YW,,下推慢病登记表单 腰围,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,YWJZS,,下推慢病登记表单 有无家族史,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,YW_CJFS,,下推慢病登记表单 腰围采集方式,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,YX_SJ,,下推慢病登记表单 时间,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_XT_MBDJ,ZCYS_CA,,下推慢病登记表单 暂存医生CA,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_XT_MBDJ,ZCYS_NO,,下推慢病登记表单 暂存医生工号,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_XT_MBDJ,ZCYS_XM,,下推慢病登记表单 医生姓名,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_XT_MBDJ,ZC_SJ,,下推慢病登记表单 时间,基础资源 / 卫生健康信息化 / 应用系统,2级,False
+CDC_TB_XT_MBDJ,ZJHM,,下推慢病登记表单 身份证号,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,4级,False
+CDC_TB_XT_MBDJ,ZJLX,,下推慢病登记表单 证件类型,基础资源 / 服务范围与对象 / 患者 / 患者信息,3级,False
+CDC_TB_XT_MBDJ,ZRYS_CA,,下推慢病登记表单 责任医生CA,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_XT_MBDJ,ZRYS_NO,,下推慢病登记表单 责任医生工号,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_XT_MBDJ,ZRYS_XM,,下推慢病登记表单 医生姓名,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3级,False
+CDC_TB_XT_MBDJ,ZXXFP,,下推慢病登记表单 中心性肥胖,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False
+CDC_TB_XT_MBDJ,ZY,,下推慢病登记表单 职业,基础资源 / 服务范围与对象 / 患者 / 患者信息,3级,False
+CDC_TB_XT_MBDJ,ZYTZFX,,下推慢病登记表单 中医体质分型,业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测,3级,False

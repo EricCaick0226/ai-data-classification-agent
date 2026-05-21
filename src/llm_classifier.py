@@ -139,6 +139,7 @@ def _build_messages(column_info, candidate_rules):
             "score": rule.get("program_match_score"),
             "path": rule["classification_path"],
             "level": rule["recommended_level"],
+            "description_terms": _description_terms(rule, source_text),
             "terms": _matched_terms(source_text, rule),
         }
         for index, rule in enumerate(candidate_rules, start=1)
@@ -147,10 +148,12 @@ def _build_messages(column_info, candidate_rules):
     system_prompt = (
         "你是数据库字段分类器。标准 Excel 是唯一权威。"
         "只能从候选 path 中选一条，不能创造路径或等级。"
-        "优先用 table_name 判断业务对象；column_name/description 判断字段含义。"
-        "result/status/amount/code/content/name/type 等通用字段，默认是所属表的属性，"
-        "不要脱离 table_name 跳到别的业务。"
-        "rank/score 是程序召回依据，terms 是实际命中词；没有明确冲突时优先靠前候选。"
+        "table_name、column_name、column_type、description 都是证据。"
+        "如果 table/column 是缩写、编码或泛词，降低权重；可读、具体的中文业务描述权重更高。"
+        "核心任务是比较字段业务语义与候选 path、description_terms 的匹配程度。"
+        "description_terms 来自规则 Excel 的分类说明关键词，不是完整说明。"
+        "rank/score 是程序召回参考；没有明确语义冲突时优先靠前候选。"
+        "当宽泛业务域候选与证件、地址、电话、人员、机构等具体对象候选冲突时，优先具体对象。"
         "interface/api/返回/响应/query result 优先接口或查询类候选。"
         "候选都不合适才 review_required=true。"
         "只返回 JSON，basis 不超过 30 个汉字。"
@@ -162,6 +165,11 @@ def _build_messages(column_info, candidate_rules):
             "column_name": column_info.get("column_name", ""),
             "column_type": column_info.get("column_type", ""),
             "description": column_info.get("column_description", ""),
+            "business_term": column_info.get("business_term", ""),
+            "业务术语": column_info.get("业务术语", ""),
+            "table_description": column_info.get("table_description", ""),
+            "表注释": column_info.get("表注释", ""),
+            "remarks": column_info.get("remarks", ""),
         },
         "candidates": candidate_payload,
         "output": {
@@ -194,10 +202,115 @@ def _build_column_text(column_info):
             "column_name",
             "column_type",
             "column_description",
+            "business_term",
+            "业务术语",
+            "字段注释",
             "remarks",
+            "table_description",
+            "table_comment",
+            "表注释",
         )
     ]
     return _normalize_for_match(" ".join(values))
+
+
+def _description_terms(rule, source_text, limit=6):
+    terms = _extract_compact_terms(rule.get("classification_description", ""))
+    if not terms:
+        return []
+
+    matched_terms = [
+        term for term in terms
+        if _normalize_for_match(term) in source_text
+    ]
+    selected_terms = []
+    for term in matched_terms + terms:
+        if term in selected_terms:
+            continue
+
+        selected_terms.append(term)
+        if len(selected_terms) >= limit:
+            break
+
+    return selected_terms
+
+
+def _extract_compact_terms(value):
+    chunks = re.findall(r"[\u4e00-\u9fff]+|[a-zA-Z0-9_]+", str(value or "").lower())
+    terms = []
+    for chunk in chunks:
+        if re.fullmatch(r"[a-zA-Z0-9_]+", chunk):
+            parts = [
+                part for part in re.split(r"[_\W]+", chunk)
+                if _is_useful_description_term(part)
+            ]
+        else:
+            parts = _split_chinese_description_terms(chunk)
+
+        for part in parts:
+            if part not in terms:
+                terms.append(part)
+
+    return terms
+
+
+def _split_chinese_description_terms(value):
+    delimiters = (
+        "包括",
+        "包含",
+        "用于",
+        "涉及",
+        "相关",
+        "以及",
+        "或者",
+        "及",
+        "或",
+        "和",
+        "与",
+        "等",
+        "的",
+    )
+    pattern = "|".join(re.escape(delimiter) for delimiter in delimiters)
+    return [
+        part for part in re.split(pattern, value)
+        if _is_useful_description_term(part)
+    ]
+
+
+def _is_useful_description_term(value):
+    generic_terms = {
+        "信息",
+        "数据",
+        "记录",
+        "时间",
+        "管理",
+        "服务",
+        "系统",
+        "业务",
+        "内容",
+        "结果",
+        "编号",
+        "名称",
+        "类型",
+        "相关",
+        "包括",
+        "以及",
+        "等",
+        "和",
+        "与",
+        "或",
+    }
+    normalized_value = _normalize_for_match(value)
+    if not normalized_value or normalized_value in generic_terms:
+        return False
+
+    if len(normalized_value) > 18:
+        return False
+
+    if re.fullmatch(r"[a-zA-Z0-9_]+", normalized_value):
+        return len(normalized_value) >= 2
+
+    return len(normalized_value) >= 2
 
 
 def _matched_terms(source_text, rule, limit=6):

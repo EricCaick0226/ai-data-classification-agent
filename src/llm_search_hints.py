@@ -122,8 +122,9 @@ def _build_batch_messages(column_infos):
         "你负责为多个数据库字段批量生成用于标准分类规则召回的检索提示词。"
         "输入只有字段元数据，不包含标准分类候选。"
         "你的任务不是分类，也不是判断安全等级，不能输出分类路径。"
-        "请根据每个字段的 table_name、column_name、column_type、column_description 推断可能的业务语义，"
-        "生成少量有助于检索标准规则的短词或短语。"
+        "table_name 和 column_name 可能是混乱缩写；只有可读、具体时才作为辅助上下文。"
+        "请优先根据业务描述、业务术语、备注等中文语义，生成可能出现在分类说明中的检索短语。"
+        "短语应优先表达业务对象、用途、场景、风险因素或数据内容的上位语义。"
         "如果字段语义过于泛化且没有上下文，返回空列表。"
         "避免输出泛词，例如'信息''数据''记录''结果''状态''类型''代码''金额''名称'。"
         "只返回一个 JSON 对象，不要输出 Markdown 或解释性前后缀。"
@@ -134,7 +135,10 @@ def _build_batch_messages(column_infos):
             "table_name": column_info.get("table_name", ""),
             "column_name": column_info.get("column_name", ""),
             "column_type": column_info.get("column_type", ""),
-            "column_description": column_info.get("column_description", ""),
+            "business_description": column_info.get("column_description", ""),
+            "business_term": column_info.get("business_term", ""),
+            "业务术语": column_info.get("业务术语", ""),
+            "remarks": column_info.get("remarks", ""),
         }
         for index, column_info in enumerate(column_infos)
     ]

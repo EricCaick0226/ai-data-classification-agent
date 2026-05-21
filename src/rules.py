@@ -99,6 +99,40 @@ GENERIC_MATCH_TERMS = {
     "或",
 }
 
+SEMANTIC_METADATA_KEYS = (
+    "column_description",
+    "business_term",
+    "业务术语",
+    "字段注释",
+    "remarks",
+    "table_description",
+    "table_comment",
+    "表注释",
+)
+
+METADATA_FIELD_WEIGHTS = (
+    ("business_term", 1.5),
+    ("业务术语", 1.5),
+    ("column_description", 1.4),
+    ("字段注释", 1.4),
+    ("table_description", 1.3),
+    ("table_comment", 1.3),
+    ("表注释", 1.3),
+    ("remarks", 1.1),
+    ("table_name", 1.0),
+    ("column_name", 1.0),
+    ("column_type", 0.3),
+)
+
+IDENTIFIER_METADATA_KEYS = {
+    "table_name",
+    "column_name",
+}
+
+TYPE_METADATA_KEYS = {
+    "column_type",
+}
+
 
 @dataclass
 class RuleCatalog:
@@ -367,23 +401,26 @@ def _build_level_rules(df):
 
 
 def _score_rule(source_text, rule):
+    source_context = _source_context(source_text)
     score = 0
     directly_matched_terms = set()
 
     for term in rule.get("negative_terms", []):
-        if term in source_text:
-            score -= 4
+        match_weight = _term_match_weight(term, source_context)
+        if match_weight:
+            score -= 4 * match_weight
 
     for term in rule.get("match_terms", []):
         value = term["value"]
-        if value not in source_text:
+        match_weight = _term_match_weight(value, source_context)
+        if not match_weight:
             continue
 
-        score += term["score"]
+        score += term["score"] * match_weight
         directly_matched_terms.add(value)
 
     score += _partial_chinese_overlap_score(
-        source_text=source_text,
+        source_text=source_context,
         rule=rule,
         directly_matched_terms=directly_matched_terms,
     )
@@ -408,7 +445,12 @@ def _score_rules(source_text, rules):
 
 
 def _partial_chinese_overlap_score(source_text, rule, directly_matched_terms):
-    source_chunks = re.findall(r"[\u4e00-\u9fff]+", source_text)
+    source_context = _source_context(source_text)
+    source_chunks = []
+    for entry in source_context["entries"]:
+        for chunk in re.findall(r"[\u4e00-\u9fff]+", entry["text"]):
+            source_chunks.append((chunk, entry["weight"]))
+
     if not source_chunks:
         return 0
 
@@ -428,14 +470,14 @@ def _partial_chinese_overlap_score(source_text, rule, directly_matched_terms):
             if len(term_chunk) < 4:
                 continue
 
-            for source_chunk in source_chunks:
+            for source_chunk, source_weight in source_chunks:
                 overlap = _longest_common_substring_length(term_chunk, source_chunk)
                 if overlap >= 3:
-                    best_bonus = max(best_bonus, 2)
+                    best_bonus = max(best_bonus, 2 * min(source_weight, 1.5))
                 elif overlap >= 2:
-                    best_bonus = max(best_bonus, 1)
+                    best_bonus = max(best_bonus, 1 * min(source_weight, 1.5))
 
-                if best_bonus == 2:
+                if best_bonus >= 3:
                     return best_bonus
 
     return best_bonus
@@ -495,7 +537,7 @@ def _should_enrich_with_llm_profile(
 
 
 def _with_candidate_score(rule, score, rank):
-    rule["program_match_score"] = score
+    rule["program_match_score"] = round(score, 2)
     rule["candidate_rank"] = rank
     return rule
 
@@ -536,9 +578,6 @@ def _should_generate_search_hints(column_info, scored_candidates):
 
     if mode == "always":
         return True
-
-    if not _has_ascii_metadata(column_info):
-        return False
 
     positive_candidates = [
         (score, rule) for score, rule in scored_candidates
@@ -591,13 +630,8 @@ def _generate_search_hints_batch(column_infos):
 
 
 def _column_search_hints_key(column_info):
-    values = [
-        column_info.get("table_name", ""),
-        column_info.get("column_name", ""),
-        column_info.get("column_type", ""),
-        column_info.get("column_description", ""),
-        column_info.get("remarks", ""),
-    ]
+    keys = [key for key, _ in METADATA_FIELD_WEIGHTS]
+    values = [column_info.get(key, "") for key in keys]
     return "\n".join(_normalize_cell(value) for value in values)
 
 
@@ -617,15 +651,18 @@ def _has_ascii_metadata(column_info):
 
 
 def _has_high_quality_term_match(source_text, rule):
+    source_context = _source_context(source_text)
     for term in rule.get("match_terms", []):
         value = term["value"]
-        if value not in source_text:
+        match_weight = _term_match_weight(value, source_context)
+        if not match_weight:
             continue
 
-        if term["score"] >= 6:
+        weighted_score = term["score"] * match_weight
+        if weighted_score >= 6:
             return True
 
-        if _has_strong_token(value):
+        if match_weight >= 1 and _has_strong_token(value):
             return True
 
     return False
@@ -633,10 +670,7 @@ def _has_high_quality_term_match(source_text, rule):
 
 def _direct_literal_match_length(column_info, rule):
     column_text = _normalize_for_match(
-        " ".join(
-            str(column_info.get(key, ""))
-            for key in ("table_name", "column_name", "column_description")
-        )
+        " ".join(_metadata_values(column_info))
     )
     rule_text = _normalize_for_match(
         " ".join(
@@ -651,12 +685,8 @@ def _direct_literal_match_length(column_info, rule):
 
 
 def _is_ambiguous_column(column_info):
-    values = [
-        str(column_info.get("column_name", "")),
-        str(column_info.get("column_description", "")),
-    ]
     tokens = []
-    for value in values:
+    for value in _metadata_values(column_info):
         tokens.extend(_extract_terms(value))
         tokens.extend(_literal_match_tokens(_normalize_for_match(value)))
 
@@ -665,19 +695,24 @@ def _is_ambiguous_column(column_info):
 
 def _is_low_information_generic_field(column_info):
     column_tokens = _field_tokens(column_info.get("column_name", ""))
-    description_tokens = _field_tokens(column_info.get("column_description", ""))
+    semantic_tokens = []
+    for value in _metadata_values_for_keys(column_info, SEMANTIC_METADATA_KEYS):
+        semantic_tokens.extend(_field_tokens(value))
     table_tokens = _field_tokens(column_info.get("table_name", ""))
 
-    if not column_tokens:
-        return False
-
-    if not all(token in LOW_INFORMATION_FIELD_TOKENS for token in column_tokens):
-        return False
-
-    if description_tokens and not all(
-        token in LOW_INFORMATION_FIELD_TOKENS
-        for token in description_tokens
+    if semantic_tokens and not all(
+        token in LOW_INFORMATION_FIELD_TOKENS | GENERIC_TABLE_TOKENS
+        for token in semantic_tokens
     ):
+        return False
+
+    if column_tokens and not all(
+        token in LOW_INFORMATION_FIELD_TOKENS
+        for token in column_tokens
+    ):
+        return False
+
+    if not column_tokens and not semantic_tokens:
         return False
 
     return not table_tokens or all(token in GENERIC_TABLE_TOKENS for token in table_tokens)
@@ -769,27 +804,237 @@ def _match_profile_status():
 
 
 def _build_column_search_text(column_info, extra_values=None):
-    values = []
-    for key in [
-        "table_name",
-        "column_name",
-        "column_type",
-        "column_description",
-        "remarks",
-    ]:
-        value = column_info.get(key)
-        if value:
-            values.append(value)
+    entries = _weighted_metadata_entries(column_info)
 
     if extra_values:
-        values.extend(extra_values)
+        for value in extra_values:
+            normalized_value = _normalize_for_match(value)
+            if normalized_value:
+                entries.append(
+                    {
+                        "key": "search_hint",
+                        "text": normalized_value,
+                        "raw": _normalize_cell(value),
+                        "weight": 1.4,
+                    }
+                )
 
-    return _normalize_for_match(" ".join(str(value) for value in values))
+    combined_text = "".join(entry["text"] for entry in entries)
+    return {
+        "combined": combined_text,
+        "entries": entries,
+    }
+
+
+def _source_context(source_text):
+    if isinstance(source_text, dict):
+        return source_text
+
+    text = _normalize_for_match(source_text)
+    return {
+        "combined": text,
+        "entries": [
+            {
+                "key": "source_text",
+                "text": text,
+                "raw": str(source_text or ""),
+                "weight": 1.0,
+            }
+        ],
+    }
+
+
+def _term_match_weight(value, source_context):
+    normalized_value = _normalize_for_match(value)
+    if not normalized_value:
+        return 0
+
+    best_weight = 0
+    matched_entries = 0
+    for entry in source_context["entries"]:
+        if normalized_value not in entry["text"]:
+            continue
+
+        best_weight = max(best_weight, entry["weight"])
+        matched_entries += 1
+
+    if not best_weight:
+        return 0
+
+    agreement_bonus = min(0.2, max(0, matched_entries - 1) * 0.1)
+    return best_weight + agreement_bonus
+
+
+def _weighted_metadata_entries(column_info):
+    entries = []
+    seen_by_key = set()
+    for key, base_weight in METADATA_FIELD_WEIGHTS:
+        value = _normalize_cell(column_info.get(key))
+        if not value:
+            continue
+
+        normalized_value = _normalize_for_match(value)
+        if not normalized_value:
+            continue
+
+        dedupe_key = (key, normalized_value)
+        if dedupe_key in seen_by_key:
+            continue
+
+        seen_by_key.add(dedupe_key)
+        weight = _metadata_value_weight(key, value, base_weight)
+        if weight <= 0:
+            continue
+
+        entries.append(
+            {
+                "key": key,
+                "text": normalized_value,
+                "raw": value,
+                "weight": weight,
+            }
+        )
+
+    return entries
+
+
+def _metadata_value_weight(key, value, base_weight):
+    if key in TYPE_METADATA_KEYS:
+        return base_weight
+
+    if key in IDENTIFIER_METADATA_KEYS:
+        clarity = _identifier_clarity(value)
+    else:
+        clarity = _semantic_text_clarity(value)
+
+    return round(base_weight * clarity, 2)
+
+
+def _identifier_clarity(value):
+    normalized_value = _normalize_for_match(value)
+    if not normalized_value:
+        return 0
+
+    chinese_chunks = re.findall(r"[\u4e00-\u9fff]+", normalized_value)
+    if chinese_chunks:
+        chinese_length = max(len(chunk) for chunk in chinese_chunks)
+        if chinese_length >= 4:
+            return 1.1
+        if chinese_length >= 2:
+            return 0.9
+        return 0.4
+
+    ascii_tokens = _ascii_identifier_tokens(str(value))
+    useful_tokens = [
+        token for token in ascii_tokens
+        if token not in LOW_INFORMATION_FIELD_TOKENS | GENERIC_TABLE_TOKENS
+    ]
+    if not useful_tokens:
+        return 0.35
+
+    compact = re.sub(r"[^A-Za-z0-9]", "", str(value))
+    if compact.isupper() and len(compact) <= 8:
+        return 0.25
+
+    if len(useful_tokens) >= 2:
+        return 1.0
+
+    token = useful_tokens[0]
+    if len(token) >= 6 and re.search(r"[aeiou]", token):
+        return 0.9
+
+    if len(token) >= 4:
+        return 0.6
+
+    return 0.35
+
+
+def _semantic_text_clarity(value):
+    normalized_value = _normalize_for_match(value)
+    if not normalized_value:
+        return 0
+
+    chinese_chunks = re.findall(r"[\u4e00-\u9fff]+", normalized_value)
+    if chinese_chunks:
+        useful_terms = [
+            token for token in _field_tokens(value)
+            if token not in LOW_INFORMATION_FIELD_TOKENS | GENERIC_TABLE_TOKENS
+        ]
+        if not useful_terms:
+            return 0.45
+
+        chinese_length = max(len(chunk) for chunk in chinese_chunks)
+        if chinese_length >= 4:
+            return 1.0
+        return 0.8
+
+    ascii_tokens = _ascii_identifier_tokens(str(value))
+    useful_tokens = [
+        token for token in ascii_tokens
+        if token not in LOW_INFORMATION_FIELD_TOKENS | GENERIC_TABLE_TOKENS
+    ]
+    if len(useful_tokens) >= 2:
+        return 0.9
+    if useful_tokens:
+        return 0.65
+    return 0.35
+
+
+def _ascii_identifier_tokens(value):
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", value)
+    return [
+        token.lower()
+        for token in re.split(r"[_\W]+", spaced)
+        if token
+    ]
+
+
+def _metadata_values(column_info):
+    return [entry["raw"] for entry in _weighted_metadata_entries(column_info)]
+
+
+def _metadata_values_for_keys(column_info, keys):
+    values = []
+    seen = set()
+    for key in keys:
+        value = _normalize_cell(column_info.get(key))
+        if not value:
+            continue
+
+        normalized_value = _normalize_for_match(value)
+        if normalized_value in seen:
+            continue
+
+        seen.add(normalized_value)
+        values.append(value)
+
+    return values
+
+
+def _semantic_metadata_values(column_info):
+    values = []
+    seen = set()
+    for key in SEMANTIC_METADATA_KEYS:
+        value = _normalize_cell(column_info.get(key))
+        if not value:
+            continue
+
+        normalized_value = _normalize_for_match(value)
+        if normalized_value in seen:
+            continue
+
+        seen.add(normalized_value)
+        values.append(value)
+
+    return values
 
 
 def _is_low_semantic_technical_field(column_info):
     column_name = _normalize_for_match(column_info.get("column_name", ""))
-    description = _normalize_for_match(column_info.get("column_description", ""))
+    descriptions = {
+        _normalize_for_match(value)
+        for value in _metadata_values_for_keys(column_info, SEMANTIC_METADATA_KEYS)
+    }
     technical_names = {
         "created_at",
         "create_time",
@@ -808,10 +1053,10 @@ def _is_low_semantic_technical_field(column_info):
         "删除时间",
     }
 
-    if column_name not in technical_names:
-        return False
+    if column_name in technical_names:
+        return not descriptions or descriptions.issubset(technical_descriptions)
 
-    return not description or description in technical_descriptions
+    return bool(descriptions) and descriptions.issubset(technical_descriptions)
 
 
 def _build_rule_match_terms(classification_parts, description):
@@ -819,13 +1064,13 @@ def _build_rule_match_terms(classification_parts, description):
     last_part_index = len(classification_parts) - 1
 
     for index, part in enumerate(classification_parts):
-        base_score = 6 if index == last_part_index else 3
+        base_score = 5 if index == last_part_index else 2
         _add_match_term(terms, part, base_score)
         for token in _extract_terms(part):
-            _add_match_term(terms, token, min(base_score, 3))
+            _add_match_term(terms, token, min(base_score, 2))
 
     for token in _extract_terms(description):
-        _add_match_term(terms, token, 2)
+        _add_match_term(terms, token, 4)
 
     return [
         {"value": value, "score": score}
@@ -851,7 +1096,7 @@ def _prune_common_match_terms(rules):
                 continue
 
             if (
-                term["score"] < 6
+                term["score"] < 4
                 and term_counts.get(term["value"], 0) > max_common_count
             ):
                 term = {**term, "score": 1}

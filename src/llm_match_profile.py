@@ -170,18 +170,19 @@ def _build_column_messages(column_info, candidate_rules):
         "你的任务不是最终分类、不是候选重排，也不是为每个候选寻找理由。"
         "你只能为与当前字段有直接证据关系的候选生成短 match profile。"
         "只允许为输入候选中的 classification_path 生成 match profile，不能创造新路径。"
-        "positive terms 必须能被 table_name、column_name、column_description 或候选规则文本直接支持。"
+        "table_name 和 column_name 在当前场景中可能是混乱缩写，不能作为分类依据。"
+        "positive terms 必须能被业务描述、业务术语、备注或候选分类说明直接支持。"
+        "优先建立字段业务描述与 classification_description 之间的语义桥接词。"
         "如果字段元数据不支持候选路径中的具体上下文，不要生成 positive terms；可以生成 negative_terms。"
         "避免输出泛词，例如'信息''数据''记录''管理''服务''系统''业务'。"
         "只返回一个 JSON 对象，不要输出 Markdown 或解释性前后缀。"
     )
     user_prompt = {
-        "column": column_info,
+        "column": _semantic_column_payload(column_info),
         "candidate_rules": candidate_payload,
         "task": (
             "只为少数有直接证据的候选生成 profile。"
             "如果候选只是因为宽泛关键词被召回，或者候选路径比字段上下文更具体但字段没有支持该上下文，不要返回该候选的 positive profile。"
-            "column_name_hints 只能包含当前字段名、当前字段名的合理拆分或直接等价表达。"
             "negative_terms 应描述候选路径中存在但当前字段元数据没有体现的具体上下文。"
         ),
         "required_output_schema": {
@@ -203,6 +204,14 @@ def _build_column_messages(column_info, candidate_rules):
             "content": json.dumps(user_prompt, ensure_ascii=False),
         },
     ]
+
+
+def _semantic_column_payload(column_info):
+    return {
+        "business_description": column_info.get("column_description", ""),
+        "business_term": column_info.get("business_term", ""),
+        "remarks": column_info.get("remarks", ""),
+    }
 
 
 def _normalize_profiles(profiles):
