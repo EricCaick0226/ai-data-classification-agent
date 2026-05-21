@@ -1,0 +1,178 @@
+import json
+import os
+import re
+
+from llm_metrics import increment_metric
+
+
+API_KEY = os.getenv("DASHSCOPE_API_KEY")
+BASE_URL = os.getenv("OPENAI_BASE_URL", "http://mc-llm-api.dev.mchz.com.cn/v1")
+MODEL = os.getenv("MODEL", "qwen-plus")
+TIMEOUT_SECONDS = float(os.getenv("TIMEOUT_SECONDS", "30"))
+SEARCH_HINTS_MODES = {"off", "always", "auto"}
+GENERIC_HINT_TERMS = {
+    "信息",
+    "数据",
+    "记录",
+    "结果",
+    "状态",
+    "类型",
+    "代码",
+    "编号",
+    "内容",
+    "金额",
+    "名称",
+    "管理",
+    "服务",
+    "系统",
+    "业务",
+    "相关",
+    "result",
+    "status",
+    "type",
+    "code",
+    "amount",
+    "name",
+    "content",
+    "record",
+}
+
+
+def generate_search_hints(column_info):
+    if not _is_enabled() or not API_KEY:
+        return []
+
+    client = _build_client()
+    increment_metric("search_hints_llm_calls")
+    response = client.chat.completions.create(
+        model=MODEL,
+        messages=_build_messages(column_info),
+        temperature=0,
+    )
+    content = response.choices[0].message.content or ""
+    parsed = _parse_json_object(content)
+    if parsed is None:
+        return []
+
+    return _clean_hint_list(parsed.get("search_hints", []), 8)
+
+
+def _is_enabled():
+    return _search_hints_mode() != "off"
+
+
+def _search_hints_mode():
+    mode = os.getenv("LLM_SEARCH_HINTS_MODE", "off").strip().lower()
+    if mode not in SEARCH_HINTS_MODES:
+        return "off"
+
+    return mode
+
+
+def _build_client():
+    try:
+        import httpx
+        from openai import OpenAI
+    except ImportError as exc:
+        raise RuntimeError(
+            "OpenAI API dependencies are not installed. "
+            "Run: pip install -r requirements.txt"
+        ) from exc
+
+    base_url = BASE_URL.rstrip("/")
+    if not base_url.endswith("/v1"):
+        base_url = f"{base_url}/v1"
+
+    return OpenAI(
+        api_key=API_KEY,
+        base_url=base_url,
+        http_client=httpx.Client(timeout=httpx.Timeout(TIMEOUT_SECONDS, connect=5)),
+    )
+
+
+def _build_messages(column_info):
+    system_prompt = (
+        "你负责为数据库字段生成用于标准分类规则召回的检索提示词。"
+        "输入只有字段元数据，不包含标准分类候选。"
+        "你的任务不是分类，也不是判断安全等级，不能输出分类路径。"
+        "请根据 table_name、column_name、column_type、column_description 推断可能的业务语义，"
+        "生成少量有助于检索标准规则的短词或短语。"
+        "如果字段语义过于泛化且没有上下文，返回空列表。"
+        "避免输出泛词，例如'信息''数据''记录''结果''状态''类型''代码''金额''名称'。"
+        "只返回一个 JSON 对象，不要输出 Markdown 或解释性前后缀。"
+    )
+    user_prompt = {
+        "column": {
+            "table_name": column_info.get("table_name", ""),
+            "column_name": column_info.get("column_name", ""),
+            "column_type": column_info.get("column_type", ""),
+            "column_description": column_info.get("column_description", ""),
+        },
+        "required_output_schema": {
+            "search_hints": [
+                "用于规则召回的短词或短语，最多 8 个，不要包含分类路径"
+            ]
+        },
+    }
+
+    return [
+        {"role": "system", "content": system_prompt},
+        {
+            "role": "user",
+            "content": json.dumps(user_prompt, ensure_ascii=False),
+        },
+    ]
+
+
+def _clean_hint_list(values, limit):
+    if not isinstance(values, list):
+        return []
+
+    hints = []
+    seen = set()
+    for value in values:
+        normalized_value = _normalize_for_match(value)
+        if not _is_useful_hint(normalized_value):
+            continue
+        if normalized_value in seen:
+            continue
+
+        seen.add(normalized_value)
+        hints.append(normalized_value)
+        if len(hints) >= limit:
+            break
+
+    return hints
+
+
+def _is_useful_hint(value):
+    if not value or value in GENERIC_HINT_TERMS:
+        return False
+
+    if len(value) > 40:
+        return False
+
+    if re.fullmatch(r"[a-zA-Z0-9_]+", value):
+        return len(value) >= 3 and value not in GENERIC_HINT_TERMS
+
+    return len(value) >= 2
+
+
+def _parse_json_object(content):
+    try:
+        return json.loads(content)
+    except json.JSONDecodeError:
+        pass
+
+    match = re.search(r"\{.*\}", content, flags=re.DOTALL)
+    if not match:
+        return None
+
+    try:
+        return json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return None
+
+
+def _normalize_for_match(value):
+    return re.sub(r"\s+", "", str(value or "").strip().lower())

@@ -81,9 +81,9 @@ def _is_enabled():
 
 
 def _match_profile_mode():
-    mode = os.getenv("LLM_MATCH_PROFILE_MODE", "auto").strip().lower()
+    mode = os.getenv("LLM_MATCH_PROFILE_MODE", "off").strip().lower()
     if mode not in MATCH_PROFILE_MODES:
-        return "auto"
+        return "off"
 
     return mode
 

@@ -1,4 +1,5 @@
 _COUNTERS = {
+    "search_hints_llm_calls": 0,
     "match_profile_llm_calls": 0,
     "classifier_llm_calls": 0,
 }

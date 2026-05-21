@@ -35,6 +35,9 @@ CLOSE_SCORE_GAP = 4
 CLEAR_DIRECT_MATCH_LENGTH = 3
 CLEAR_STRONG_DIRECT_MATCH_LENGTH = 5
 MATCH_PROFILE_MODES = {"off", "always", "auto"}
+SEARCH_HINTS_MODES = {"off", "always", "auto"}
+LOW_RECALL_TOP_SCORE = 3
+LOW_RECALL_CANDIDATE_COUNT = 3
 AMBIGUOUS_FIELD_TOKENS = {
     "amount",
     "result",
@@ -119,6 +122,18 @@ class RuleCatalog:
 
         source_text = _build_column_search_text(column_info)
         scored_rules = _score_rules(source_text, self.classification_rules)
+        if _should_generate_search_hints(
+            column_info=column_info,
+            scored_candidates=scored_rules,
+        ):
+            search_hints = _generate_search_hints(column_info)
+            if search_hints:
+                source_text = _build_column_search_text(
+                    column_info,
+                    extra_values=search_hints,
+                )
+                scored_rules = _score_rules(source_text, self.classification_rules)
+
         wide_scored_candidates = [
             (score, rule) for score, rule in scored_rules
             if score >= WIDE_MIN_CANDIDATE_SCORE
@@ -391,11 +406,68 @@ def _match_profile_mode():
     if os.getenv("ENABLE_LLM_MATCH_PROFILE", "1").lower() in {"0", "false", "no", "off"}:
         return "off"
 
-    mode = os.getenv("LLM_MATCH_PROFILE_MODE", "auto").strip().lower()
+    mode = os.getenv("LLM_MATCH_PROFILE_MODE", "off").strip().lower()
     if mode not in MATCH_PROFILE_MODES:
-        return "auto"
+        return "off"
 
     return mode
+
+
+def _should_generate_search_hints(column_info, scored_candidates):
+    mode = _search_hints_mode()
+    if mode == "off":
+        return False
+
+    if mode == "always":
+        return True
+
+    if not _has_ascii_metadata(column_info):
+        return False
+
+    positive_candidates = [
+        (score, rule) for score, rule in scored_candidates
+        if score >= WIDE_MIN_CANDIDATE_SCORE
+    ]
+    top_score = positive_candidates[0][0] if positive_candidates else 0
+
+    if len(positive_candidates) < LOW_RECALL_CANDIDATE_COUNT:
+        return True
+
+    if top_score < LOW_RECALL_TOP_SCORE:
+        return True
+
+    if _is_ambiguous_column(column_info) and top_score <= LOW_RECALL_TOP_SCORE:
+        return True
+
+    return False
+
+
+def _search_hints_mode():
+    mode = os.getenv("LLM_SEARCH_HINTS_MODE", "off").strip().lower()
+    if mode not in SEARCH_HINTS_MODES:
+        return "off"
+
+    return mode
+
+
+def _generate_search_hints(column_info):
+    try:
+        from llm_search_hints import generate_search_hints
+    except ImportError:
+        return []
+
+    try:
+        return generate_search_hints(column_info)
+    except Exception:
+        return []
+
+
+def _has_ascii_metadata(column_info):
+    values = [
+        str(column_info.get("table_name", "")),
+        str(column_info.get("column_name", "")),
+    ]
+    return any(re.search(r"[a-zA-Z]", value) for value in values)
 
 
 def _has_high_quality_term_match(source_text, rule):
@@ -550,7 +622,7 @@ def _match_profile_status():
     return get_match_profile_status()
 
 
-def _build_column_search_text(column_info):
+def _build_column_search_text(column_info, extra_values=None):
     values = []
     for key in [
         "table_name",
@@ -562,6 +634,9 @@ def _build_column_search_text(column_info):
         value = column_info.get(key)
         if value:
             values.append(value)
+
+    if extra_values:
+        values.extend(extra_values)
 
     return _normalize_for_match(" ".join(str(value) for value in values))
 

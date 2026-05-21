@@ -21,13 +21,16 @@ EXPECTED_COLUMNS = [
     "expected_security_level",
     "expected_review_required",
 ]
+SEARCH_HINTS_MODES = {"off", "always", "auto"}
 
 
 def main():
     args = parse_args()
     os.environ["LLM_MATCH_PROFILE_MODE"] = "off"
+    os.environ["LLM_SEARCH_HINTS_MODE"] = args.search_hints_mode
     sys.path.insert(0, str(SRC_DIR))
 
+    from llm_metrics import get_metrics, reset_metrics
     from rules import load_rule_catalog
 
     eval_df = _read_eval_input(args.input)
@@ -38,6 +41,7 @@ def main():
     )
     rule_catalog = load_rule_catalog(args.rules)
 
+    reset_metrics()
     rows = []
     for _, row in eval_df.iterrows():
         column_info = _column_info(row)
@@ -53,6 +57,8 @@ def main():
         input_path=args.input,
         rules_path=args.rules,
         candidate_limit=args.candidate_limit,
+        search_hints_mode=args.search_hints_mode,
+        metrics=get_metrics(),
     )
     _print_summary(summary, result_df)
 
@@ -82,6 +88,12 @@ def parse_args():
         type=int,
         default=20,
         help="How many candidate rules to recall per column.",
+    )
+    parser.add_argument(
+        "--search-hints-mode",
+        choices=sorted(SEARCH_HINTS_MODES),
+        default="off",
+        help="Whether to use LLM-generated search hints for candidate recall.",
     )
     parser.add_argument(
         "--limit",
@@ -164,7 +176,14 @@ def _compare_candidates(row, candidates):
     }
 
 
-def _build_summary(result_df, input_path, rules_path, candidate_limit):
+def _build_summary(
+    result_df,
+    input_path,
+    rules_path,
+    candidate_limit,
+    search_hints_mode,
+    metrics,
+):
     labeled_df = result_df[result_df["expected_classification_path"].astype(bool)]
     review_df = result_df[result_df["expected_review_required"]]
 
@@ -172,6 +191,8 @@ def _build_summary(result_df, input_path, rules_path, candidate_limit):
         "input": input_path,
         "rules": rules_path,
         "candidate_limit": candidate_limit,
+        "search_hints_mode": search_hints_mode,
+        "search_hints_llm_calls": metrics.get("search_hints_llm_calls", 0),
         "total": len(result_df),
         "labeled_total": len(labeled_df),
         "review_expected_total": len(review_df),
@@ -188,6 +209,8 @@ def _print_summary(summary, result_df):
     print(f"input: {summary['input']}")
     print(f"rules: {summary['rules']}")
     print(f"candidate_limit: {summary['candidate_limit']}")
+    print(f"search_hints_mode: {summary['search_hints_mode']}")
+    print(f"search_hints_llm_calls: {summary['search_hints_llm_calls']}")
     print(f"total: {summary['total']}")
     print(f"labeled_total: {summary['labeled_total']}")
     print(f"review_expected_total: {summary['review_expected_total']}")

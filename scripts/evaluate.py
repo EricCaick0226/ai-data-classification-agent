@@ -23,11 +23,13 @@ EXPECTED_COLUMNS = [
     "expected_review_required",
 ]
 MATCH_PROFILE_MODES = {"off", "always", "auto"}
+SEARCH_HINTS_MODES = {"off", "always", "auto"}
 
 
 def main():
     args = parse_args()
     os.environ["LLM_MATCH_PROFILE_MODE"] = args.mode
+    os.environ["LLM_SEARCH_HINTS_MODE"] = args.search_hints_mode
     sys.path.insert(0, str(SRC_DIR))
 
     from classifier import classify_column
@@ -62,6 +64,7 @@ def main():
         elapsed_seconds=elapsed_seconds,
         metrics=metrics,
         match_profile_status=rule_catalog.match_profile_status or {},
+        search_hints_mode=args.search_hints_mode,
     )
 
     _print_summary(summary, result_df)
@@ -90,8 +93,14 @@ def parse_args():
     parser.add_argument(
         "--mode",
         choices=sorted(MATCH_PROFILE_MODES),
-        default="auto",
+        default="off",
         help="First LLM match profile mode.",
+    )
+    parser.add_argument(
+        "--search-hints-mode",
+        choices=sorted(SEARCH_HINTS_MODES),
+        default="off",
+        help="Whether to use LLM-generated search hints for candidate recall.",
     )
     parser.add_argument(
         "--output",
@@ -188,6 +197,7 @@ def _build_summary(
     elapsed_seconds,
     metrics,
     match_profile_status,
+    search_hints_mode,
 ):
     total = len(result_df)
     classified = int(result_df["actual_classification_path"].astype(bool).sum())
@@ -198,6 +208,7 @@ def _build_summary(
         "input": input_path,
         "rules": rules_path,
         "match_profile_status": match_profile_status,
+        "search_hints_mode": search_hints_mode,
         "total": total,
         "classified": classified,
         "review_required": review_required,
@@ -206,6 +217,7 @@ def _build_summary(
         "review_accuracy": _mean(result_df["review_ok"]),
         "all_accuracy": _mean(result_df["all_ok"]),
         "first_llm_calls": metrics.get("match_profile_llm_calls", 0),
+        "search_hints_llm_calls": metrics.get("search_hints_llm_calls", 0),
         "classifier_llm_calls": metrics.get("classifier_llm_calls", 0),
         "elapsed_seconds": round(elapsed_seconds, 2),
     }
@@ -217,6 +229,7 @@ def _print_summary(summary, result_df):
     print(f"input: {summary['input']}")
     print(f"rules: {summary['rules']}")
     print(f"match_profile_status: {summary['match_profile_status']}")
+    print(f"search_hints_mode: {summary['search_hints_mode']}")
     print(f"total: {summary['total']}")
     print(f"classified: {summary['classified']}")
     print(f"review_required: {summary['review_required']}")
@@ -224,6 +237,7 @@ def _print_summary(summary, result_df):
     print(f"level_accuracy: {summary['level_accuracy']:.4f}")
     print(f"review_accuracy: {summary['review_accuracy']:.4f}")
     print(f"all_accuracy: {summary['all_accuracy']:.4f}")
+    print(f"search_hints_llm_calls: {summary['search_hints_llm_calls']}")
     print(f"first_llm_calls: {summary['first_llm_calls']}")
     print(f"classifier_llm_calls: {summary['classifier_llm_calls']}")
     print(f"elapsed_seconds: {summary['elapsed_seconds']}")
