@@ -9,6 +9,7 @@ API_KEY = os.getenv("DASHSCOPE_API_KEY")
 BASE_URL = os.getenv("OPENAI_BASE_URL", "http://mc-llm-api.dev.mchz.com.cn/v1")
 MODEL = os.getenv("MODEL", "qwen3.6-27b")
 TIMEOUT_SECONDS = float(os.getenv("TIMEOUT_SECONDS", "30"))
+CLASSIFIER_CANDIDATE_LIMIT = int(os.getenv("CLASSIFIER_CANDIDATE_LIMIT", "10"))
 
 
 def classify_column_with_llm(column_info, candidate_rules, level_rules):
@@ -70,43 +71,40 @@ def _build_client():
 
 
 def _build_messages(column_info, candidate_rules, level_rules):
+    source_text = _build_column_text(column_info)
+    visible_candidates = candidate_rules[:CLASSIFIER_CANDIDATE_LIMIT]
     candidate_payload = [
         {
-            "candidate_rank": rule.get("candidate_rank"),
+            "candidate_rank": rule.get("candidate_rank", index),
             "program_match_score": rule.get("program_match_score"),
             "classification_path": rule["classification_path"],
             "recommended_level": rule["recommended_level"],
-            "classification_description": rule["classification_description"],
-            "match_profile": rule.get("llm_match_profile", {}),
+            "matched_terms": _matched_terms(source_text, rule),
         }
-        for rule in candidate_rules
+        for index, rule in enumerate(visible_candidates, start=1)
     ]
-
-    level_payload = list(level_rules.values())
 
     system_prompt = (
         "你是一个数据库字段分类分级 Agent。"
         "分类分级标准 Excel 是唯一权威来源。"
-        "你只能从候选 classification_path 中选择最匹配的一条，不能创造新的分类路径或等级。"
-        "请根据 table_name、column_name、column_type、column_description 判断 column 语义。"
-        "候选规则中的 match_profile 是上一阶段 LLM 基于当前字段生成的匹配辅助信息，"
-        "只用于理解字段与候选分类的语义关系，不能替代规则 Excel。"
-        "candidate_rank 和 program_match_score 来自程序宽召回，分数越高、排名越靠前，"
-        "表示字段文本与规则文本的字面匹配越强；当语义证据充分时，应优先考虑高排名候选。"
-        "选择分类时必须同时匹配字段语义和分类路径上下文，"
-        "不能只因为某个关键词命中就选择更具体的业务场景路径。"
-        "如果某个具体候选的分类说明直接覆盖字段的核心语义，"
-        "且不需要额外假设字段所属业务场景，则可以优先选择该具体候选。"
-        "如果具体候选只是因为宽泛关键词命中，"
-        "但字段元数据没有体现该候选路径中的具体场景，"
-        "应选择语义更稳妥的上位或通用候选。"
+        "你只能从候选 classification_path 中选择一条，不能创造新路径或等级。"
+        "table_name 表示字段所属业务对象，优先用于确定分类上下文。"
+        "column_name 和 column_description 用于判断这个业务对象下的字段含义。"
+        "当 column_name 是 result、status、amount、code、name、content、type、flag、date、time 等通用字段名时，"
+        "不要脱离 table_name 单独跳到更具体的业务分类。"
+        "candidate_rank 和 program_match_score 来自程序召回，排名越靠前、分数越高，"
+        "表示字面匹配越强；如果没有明确冲突，优先选择靠前候选。"
+        "matched_terms 是字段文本实际命中的规则词，只能作为辅助证据。"
+        "选择时要区分字段内容语义和所属表业务对象："
+        "如果字段只是某个表的一列，应优先归到该表对应的业务对象；"
+        "只有当 table_name 或 column_description 明确指向另一个更具体对象时，才选择更具体分类。"
+        "如果候选都缺乏足够依据，返回 review_required=true。"
         "只返回一个 JSON 对象，不要输出 Markdown 或解释性前后缀。"
     )
 
     user_prompt = {
         "column": column_info,
         "candidate_rules": candidate_payload,
-        "level_rules": level_payload,
         "required_output_schema": {
             "classification_path": "必须来自 candidate_rules",
             "security_level": "优先使用候选规则 recommended_level",
@@ -123,6 +121,44 @@ def _build_messages(column_info, candidate_rules, level_rules):
             "content": json.dumps(user_prompt, ensure_ascii=False),
         },
     ]
+
+
+def _build_column_text(column_info):
+    values = [
+        str(column_info.get(key, ""))
+        for key in (
+            "table_name",
+            "column_name",
+            "column_type",
+            "column_description",
+            "remarks",
+        )
+    ]
+    return _normalize_for_match(" ".join(values))
+
+
+def _matched_terms(source_text, rule, limit=6):
+    terms = []
+    for term in rule.get("match_terms", []):
+        value = str(term.get("value", "")).strip()
+        if not value:
+            continue
+
+        if _normalize_for_match(value) not in source_text:
+            continue
+
+        terms.append({
+            "value": value,
+            "score": term.get("score"),
+        })
+        if len(terms) >= limit:
+            break
+
+    return terms
+
+
+def _normalize_for_match(value):
+    return re.sub(r"\s+", "", str(value).strip().lower())
 
 
 def _parse_json_object(content):
