@@ -96,23 +96,3 @@ def _escape(value):
         return ""
 
     return str(value).replace("\n", " ").replace("|", "\\|")
-
-
-if __name__ == "__main__":
-    fake_results = [
-        {
-            "table_name": "patient",
-            "column_name": "patient_name",
-            "column_type": "varchar",
-            "column_description": "患者姓名",
-            "classification_path": "基础资源 / 服务范围与对象 / 患者 / 患者信息",
-            "security_level": "3级",
-            "level_name": "一般数据3级",
-            "sharing_policy": "有条件共享",
-            "open_policy": "有条件开放",
-            "basis": "column_description 与患者信息匹配。",
-            "confidence": 0.86,
-            "review_required": False,
-        }
-    ]
-    print(generate_report(fake_results))

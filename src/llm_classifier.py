@@ -153,7 +153,7 @@ def _build_messages(column_info, candidate_rules):
         "核心任务是比较字段业务语义与候选 path、description_terms 的匹配程度。"
         "description_terms 来自规则 Excel 的分类说明关键词，不是完整说明。"
         "rank/score 是程序召回参考；没有明确语义冲突时优先靠前候选。"
-        "当宽泛业务域候选与证件、地址、电话、人员、机构等具体对象候选冲突时，优先具体对象。"
+        "当宽泛业务域候选与更具体的数据对象候选冲突时，优先匹配字段中明确出现的具体对象。"
         "interface/api/返回/响应/query result 优先接口或查询类候选。"
         "候选都不合适才 review_required=true。"
         "只返回 JSON，basis 不超过 30 个汉字。"

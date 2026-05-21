@@ -21,7 +21,9 @@ def _env_int(name, default, minimum=None):
 API_KEY = os.getenv("DASHSCOPE_API_KEY")
 BASE_URL = os.getenv("OPENAI_BASE_URL", "http://mc-llm-api.dev.mchz.com.cn/v1")
 MODEL = os.getenv("SEARCH_HINTS_MODEL", "qwen3.6-27b")
-TIMEOUT_SECONDS = float(os.getenv("TIMEOUT_SECONDS", "30"))
+TIMEOUT_SECONDS = float(
+    os.getenv("SEARCH_HINTS_TIMEOUT_SECONDS", os.getenv("TIMEOUT_SECONDS", "30"))
+)
 LLM_MAX_RETRIES = _env_int("LLM_MAX_RETRIES", 0, minimum=0)
 SEARCH_HINTS_MAX_TOKENS = _env_int("SEARCH_HINTS_MAX_TOKENS", 220, minimum=80)
 SEARCH_HINTS_MODES = {"off", "always", "auto"}
@@ -60,7 +62,7 @@ def generate_search_hints(column_info):
     return batch_result.get("0", [])
 
 
-def generate_search_hints_batch(column_infos):
+def generate_search_hints_batch(column_infos, rule_keywords=None):
     column_infos = list(column_infos or [])
     if not column_infos:
         return {}
@@ -74,7 +76,10 @@ def generate_search_hints_batch(column_infos):
     try:
         response = client.chat.completions.create(
             model=MODEL,
-            messages=_build_batch_messages(column_infos),
+            messages=_build_batch_messages(
+                column_infos,
+                rule_keywords=rule_keywords,
+            ),
             temperature=0,
             max_tokens=SEARCH_HINTS_MAX_TOKENS,
         )
@@ -240,14 +245,21 @@ def _build_client():
     return _CLIENT
 
 
-def _build_batch_messages(column_infos):
+def _build_batch_messages(column_infos, rule_keywords=None):
+    rule_keywords = list(rule_keywords or [])
     system_prompt = (
         "你负责为多个数据库字段批量生成用于标准分类规则召回的检索提示词。"
-        "输入只有字段元数据，不包含标准分类候选。"
+        "输入只有字段元数据和规则关键词银行，不包含候选分类。"
         "你的任务不是分类，也不是判断安全等级，不能输出分类路径。"
         "table_name 和 column_name 可能是混乱缩写；只有可读、具体时才作为辅助上下文。"
-        "请优先根据业务描述、业务术语、备注等中文语义，生成可能出现在分类说明中的检索短语。"
-        "短语应优先表达业务对象、用途、场景、风险因素或数据内容的上位语义。"
+        "请优先从 rule_keyword_bank 中选择或组合可能出现在规则 Excel 分类说明中的检索短语，"
+        "而不是改写字段名。"
+        "短语应优先表达业务对象、用途、场景、风险因素、数据内容或少量业务域词。"
+        "如果字段只是时间、状态、类型、原因、备注等通用属性，且上下文不能支持具体分类说明词，返回空列表。"
+        "但如果通用属性前面有可读、具体的业务对象词，不要只按通用属性理解；"
+        "应围绕该对象从 rule_keyword_bank 选择最接近的规则关键词。"
+        "不要把通用属性强行扩写成建档时间、业务办理时间、档案生成时间等表面同义词。"
+        "可以输出短业务域词辅助区分同名分类，但不能输出完整分类路径。"
         "每个字段最多 4 个短语；不要解释、不要推理过程。"
         "如果字段语义过于泛化且没有上下文，返回空列表。"
         "避免输出泛词，例如'信息''数据''记录''结果''状态''类型''代码''金额''名称'。"
@@ -268,6 +280,7 @@ def _build_batch_messages(column_infos):
     ]
     user_prompt = {
         "columns": columns,
+        "rule_keyword_bank": rule_keywords,
         "required_output_schema": {
             "items": [
                 {

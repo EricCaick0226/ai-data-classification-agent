@@ -178,10 +178,12 @@ class RuleCatalog:
             return status
 
         batch_size = status["batch_size"]
+        rule_keyword_bank = _build_search_hint_keyword_bank(self.classification_rules)
         for start_index in range(0, len(pending), batch_size):
             batch = pending[start_index : start_index + batch_size]
             batch_hints = _generate_search_hints_batch(
-                [column_info for _, column_info in batch]
+                [column_info for _, column_info in batch],
+                rule_keywords=rule_keyword_bank,
             )
             status["batch_calls"] += 1
 
@@ -245,6 +247,10 @@ class RuleCatalog:
             _enrich_candidate_rules(column_info, wide_candidates)
 
         rescored_candidates = _score_rules(source_text, wide_candidates)
+        rescored_candidates = _expand_same_leaf_scored_candidates(
+            scored_candidates=rescored_candidates,
+            all_rules=self.classification_rules,
+        )
 
         final_min_score = _final_candidate_min_score(
             column_info=column_info,
@@ -560,6 +566,71 @@ def _copy_candidate_rule(rule):
     return copy.deepcopy(rule)
 
 
+def _expand_same_leaf_scored_candidates(scored_candidates, all_rules):
+    leaf_to_rules = {}
+    for rule in all_rules:
+        leaf = _classification_leaf(rule)
+        if not _is_expandable_leaf(leaf):
+            continue
+
+        leaf_to_rules.setdefault(leaf, []).append(rule)
+
+    if not leaf_to_rules:
+        return scored_candidates
+
+    expanded_candidates = []
+    included_paths = set()
+    for score, rule in scored_candidates:
+        path = rule["classification_path"]
+        if path in included_paths:
+            continue
+
+        expanded_candidates.append((score, rule))
+        included_paths.add(path)
+
+        leaf = _classification_leaf(rule)
+        sibling_rules = leaf_to_rules.get(leaf, [])
+        if len(sibling_rules) <= 1:
+            continue
+
+        sibling_score = score - 0.01
+        for sibling_rule in sibling_rules[:5]:
+            sibling_path = sibling_rule["classification_path"]
+            if sibling_path in included_paths:
+                continue
+
+            expanded_candidates.append((sibling_score, _copy_candidate_rule(sibling_rule)))
+            included_paths.add(sibling_path)
+
+    return expanded_candidates
+
+
+def _classification_leaf(rule):
+    parts = rule.get("classification_parts", [])
+    if parts:
+        return parts[-1]
+
+    path = str(rule.get("classification_path", ""))
+    if not path:
+        return ""
+
+    return path.split("/")[-1].strip()
+
+
+def _is_expandable_leaf(leaf):
+    normalized_leaf = _normalize_for_match(leaf)
+    if not _is_useful_match_term(normalized_leaf):
+        return False
+
+    if normalized_leaf in GENERIC_MATCH_TERMS | LOW_INFORMATION_FIELD_TOKENS:
+        return False
+
+    if normalized_leaf in {"其他", "其它", "信息", "数据", "管理"}:
+        return False
+
+    return len(normalized_leaf) >= 4
+
+
 def _match_profile_mode():
     if os.getenv("ENABLE_LLM_MATCH_PROFILE", "1").lower() in {"0", "false", "no", "off"}:
         return "off"
@@ -617,16 +688,155 @@ def _generate_search_hints(column_info):
         return []
 
 
-def _generate_search_hints_batch(column_infos):
+def _generate_search_hints_batch(column_infos, rule_keywords=None):
     try:
         from llm_search_hints import generate_search_hints_batch
     except ImportError:
         return {}
 
     try:
-        return generate_search_hints_batch(column_infos)
+        return generate_search_hints_batch(
+            column_infos,
+            rule_keywords=rule_keywords,
+        )
     except Exception:
         return {}
+
+
+def _build_search_hint_keyword_bank(classification_rules, limit=220):
+    path_terms = {}
+    description_terms = {}
+    description_counts = {}
+
+    for rule in classification_rules:
+        for part in rule.get("classification_parts", []):
+            _add_keyword_bank_term(path_terms, part, 5)
+            for token in _extract_terms(part):
+                _add_keyword_bank_term(path_terms, token, 4)
+
+        for token in _extract_terms(rule.get("classification_description", "")):
+            if not _is_search_hint_bank_term(token):
+                continue
+
+            description_counts[token] = description_counts.get(token, 0) + 1
+            _add_keyword_bank_term(description_terms, token, 4)
+
+    path_limit = min(70, limit // 2)
+    description_limit = limit - path_limit
+    terms = (
+        _rank_keyword_bank_terms(path_terms, {}, path_limit)
+        + _rank_keyword_bank_terms(
+            description_terms,
+            description_counts,
+            description_limit,
+        )
+    )
+
+    seen = set()
+    unique_terms = []
+    for term in terms:
+        if term in seen:
+            continue
+
+        seen.add(term)
+        unique_terms.append(term)
+        if len(unique_terms) >= limit:
+            break
+
+    return unique_terms
+
+
+def _add_keyword_bank_term(terms, value, score):
+    normalized_value = _normalize_for_match(value)
+    if not _is_search_hint_bank_term(normalized_value):
+        return
+
+    terms[normalized_value] = max(terms.get(normalized_value, 0), score)
+
+
+def _rank_keyword_bank_terms(terms, counts, limit):
+    if counts:
+        terms = {
+            term: score for term, score in terms.items()
+            if counts.get(term, 0) >= 2
+        }
+
+    ranked_terms = sorted(
+        terms,
+        key=lambda term: (
+            -terms[term],
+            -_search_hint_bank_quality(term, counts.get(term, 1)),
+            counts.get(term, 1),
+            term,
+        ),
+    )
+    return ranked_terms[:limit]
+
+
+def _search_hint_bank_quality(term, count):
+    length = len(term)
+    if re.fullmatch(r"[a-zA-Z0-9_]+", term):
+        length = min(length, 8)
+
+    if 2 <= length <= 6:
+        quality = 8 - abs(length - 4) * 0.4
+    elif 7 <= length <= 10:
+        quality = 5 - (length - 7) * 0.4
+    elif 11 <= length <= 14:
+        quality = 2
+    else:
+        quality = -3
+
+    quality -= max(0, count - 1) * 0.15
+    return quality
+
+
+def _is_search_hint_bank_term(value):
+    if not _is_useful_match_term(value):
+        return False
+
+    if value in LOW_INFORMATION_FIELD_TOKENS | GENERIC_TABLE_TOKENS:
+        return False
+
+    if value in GENERIC_MATCH_TERMS:
+        return False
+
+    if _is_context_fragment(value):
+        return False
+
+    if len(value) > 18:
+        return False
+
+    if value.startswith(
+        (
+            "为",
+            "以",
+            "通过",
+            "确保",
+            "促进",
+            "保障",
+            "避免",
+            "防止",
+            "降低",
+            "优化",
+            "便于",
+            "作为",
+            "使用",
+            "记录",
+            "维护",
+            "满足",
+            "提供",
+            "进行",
+            "负责",
+            "涵盖",
+            "包括",
+            "用于",
+            "涉及",
+        )
+    ):
+        return False
+
+    return True
 
 
 def _column_search_hints_key(column_info):
@@ -640,14 +850,6 @@ def _positive_int(value, default):
         return max(1, int(value))
     except (TypeError, ValueError):
         return default
-
-
-def _has_ascii_metadata(column_info):
-    values = [
-        str(column_info.get("table_name", "")),
-        str(column_info.get("column_name", "")),
-    ]
-    return any(re.search(r"[a-zA-Z]", value) for value in values)
 
 
 def _has_high_quality_term_match(source_text, rule):
