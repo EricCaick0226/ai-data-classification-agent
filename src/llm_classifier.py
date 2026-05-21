@@ -5,22 +5,47 @@ import re
 from llm_metrics import increment_metric
 
 
+def _env_int(name, default, minimum=None):
+    try:
+        value = int(os.getenv(name, str(default)))
+    except ValueError:
+        value = default
+
+    if minimum is not None:
+        return max(minimum, value)
+
+    return value
+
+
 API_KEY = os.getenv("DASHSCOPE_API_KEY")
 BASE_URL = os.getenv("OPENAI_BASE_URL", "http://mc-llm-api.dev.mchz.com.cn/v1")
-MODEL = os.getenv("MODEL", "qwen3.6-27b")
+MODEL = os.getenv("CLASSIFIER_MODEL", os.getenv("MODEL", "qwen3.6-27b"))
 TIMEOUT_SECONDS = float(os.getenv("TIMEOUT_SECONDS", "30"))
-CLASSIFIER_CANDIDATE_LIMIT = int(os.getenv("CLASSIFIER_CANDIDATE_LIMIT", "10"))
+CLASSIFIER_CANDIDATE_LIMIT = _env_int("CLASSIFIER_CANDIDATE_LIMIT", 10, minimum=1)
+_CLIENT = None
+_CLIENT_CONFIG = None
 
 
-def classify_column_with_llm(column_info, candidate_rules, level_rules):
+def select_visible_candidate_rules(candidate_rules):
+    return list(candidate_rules[:CLASSIFIER_CANDIDATE_LIMIT])
+
+
+def classify_column_with_llm(column_info, candidate_rules):
     if not API_KEY:
         return {
             "status": "error",
             "error": "DASHSCOPE_API_KEY is not set.",
         }
 
+    visible_candidate_rules = select_visible_candidate_rules(candidate_rules)
+    if not visible_candidate_rules:
+        return {
+            "status": "error",
+            "error": "No candidate rules were recalled for this column.",
+        }
+
     client = _build_client()
-    messages = _build_messages(column_info, candidate_rules, level_rules)
+    messages = _build_messages(column_info, visible_candidate_rules)
 
     try:
         increment_metric("classifier_llm_calls")
@@ -50,6 +75,8 @@ def classify_column_with_llm(column_info, candidate_rules, level_rules):
 
 
 def _build_client():
+    global _CLIENT, _CLIENT_CONFIG
+
     try:
         import httpx
         from openai import OpenAI
@@ -63,16 +90,21 @@ def _build_client():
     if not base_url.endswith("/v1"):
         base_url = f"{base_url}/v1"
 
-    return OpenAI(
+    config = (API_KEY, base_url, TIMEOUT_SECONDS)
+    if _CLIENT is not None and _CLIENT_CONFIG == config:
+        return _CLIENT
+
+    _CLIENT = OpenAI(
         api_key=API_KEY,
         base_url=base_url,
         http_client=httpx.Client(timeout=httpx.Timeout(TIMEOUT_SECONDS, connect=5)),
     )
+    _CLIENT_CONFIG = config
+    return _CLIENT
 
 
-def _build_messages(column_info, candidate_rules, level_rules):
+def _build_messages(column_info, candidate_rules):
     source_text = _build_column_text(column_info)
-    visible_candidates = candidate_rules[:CLASSIFIER_CANDIDATE_LIMIT]
     candidate_payload = [
         {
             "candidate_rank": rule.get("candidate_rank", index),
@@ -81,7 +113,7 @@ def _build_messages(column_info, candidate_rules, level_rules):
             "recommended_level": rule["recommended_level"],
             "matched_terms": _matched_terms(source_text, rule),
         }
-        for index, rule in enumerate(visible_candidates, start=1)
+        for index, rule in enumerate(candidate_rules, start=1)
     ]
 
     system_prompt = (
@@ -176,16 +208,21 @@ def _normalize_for_match(value):
 
 
 def _parse_json_object(content):
+    content = str(content or "").strip()
     try:
-        return json.loads(content)
+        parsed = json.loads(content)
+        return parsed if isinstance(parsed, dict) else None
     except json.JSONDecodeError:
         pass
 
-    match = re.search(r"\{.*\}", content, flags=re.DOTALL)
-    if not match:
-        return None
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r"\{", content):
+        try:
+            parsed, _ = decoder.raw_decode(content[match.start():])
+        except json.JSONDecodeError:
+            continue
 
-    try:
-        return json.loads(match.group(0))
-    except json.JSONDecodeError:
-        return None
+        if isinstance(parsed, dict):
+            return parsed
+
+    return None

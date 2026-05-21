@@ -1,4 +1,4 @@
-from llm_classifier import classify_column_with_llm
+from llm_classifier import classify_column_with_llm, select_visible_candidate_rules
 
 
 CONFIDENCE_THRESHOLD = 0.7
@@ -6,17 +6,26 @@ CONFIDENCE_THRESHOLD = 0.7
 
 def classify_column(column_info, rule_catalog, confidence_threshold=CONFIDENCE_THRESHOLD):
     candidate_rules = rule_catalog.get_candidate_rules(column_info)
+    visible_candidate_rules = select_visible_candidate_rules(candidate_rules)
+
+    if not visible_candidate_rules:
+        return _build_review_result(
+            column_info=column_info,
+            candidate_rules=candidate_rules,
+            failure_reason="No candidate rules were recalled for this column.",
+            llm_result={},
+        )
+
     llm_result = classify_column_with_llm(
         column_info=column_info,
-        candidate_rules=candidate_rules,
-        level_rules=rule_catalog.level_rules,
+        candidate_rules=visible_candidate_rules,
     )
 
     validation = _validate_llm_result(
         llm_result=llm_result,
         rule_catalog=rule_catalog,
         confidence_threshold=confidence_threshold,
-        candidate_rules=candidate_rules,
+        candidate_rules=visible_candidate_rules,
     )
     if validation["is_valid"]:
         return _build_valid_result(

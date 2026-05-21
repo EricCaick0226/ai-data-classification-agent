@@ -7,10 +7,12 @@ from llm_metrics import increment_metric
 
 API_KEY = os.getenv("DASHSCOPE_API_KEY")
 BASE_URL = os.getenv("OPENAI_BASE_URL", "http://mc-llm-api.dev.mchz.com.cn/v1")
-MODEL = os.getenv("MODEL", "qwen3.6-27b")
+MODEL = os.getenv("MATCH_PROFILE_MODEL", os.getenv("MODEL", "qwen3.6-27b"))
 TIMEOUT_SECONDS = float(os.getenv("TIMEOUT_SECONDS", "30"))
 PROMPT_VERSION = "llm-match-profile-v1"
 MATCH_PROFILE_MODES = {"off", "always", "auto"}
+_CLIENT = None
+_CLIENT_CONFIG = None
 
 GENERIC_PROFILE_TERMS = {
     "信息",
@@ -113,6 +115,8 @@ def _generate_column_profile(column_info, candidate_rules):
 
 
 def _build_client():
+    global _CLIENT, _CLIENT_CONFIG
+
     try:
         import httpx
         from openai import OpenAI
@@ -126,11 +130,17 @@ def _build_client():
     if not base_url.endswith("/v1"):
         base_url = f"{base_url}/v1"
 
-    return OpenAI(
+    config = (API_KEY, base_url, TIMEOUT_SECONDS)
+    if _CLIENT is not None and _CLIENT_CONFIG == config:
+        return _CLIENT
+
+    _CLIENT = OpenAI(
         api_key=API_KEY,
         base_url=base_url,
         http_client=httpx.Client(timeout=httpx.Timeout(TIMEOUT_SECONDS, connect=5)),
     )
+    _CLIENT_CONFIG = config
+    return _CLIENT
 
 
 def _build_column_messages(column_info, candidate_rules):
@@ -312,19 +322,24 @@ def _is_useful_profile_term(value):
 
 
 def _parse_json_object(content):
+    content = str(content or "").strip()
     try:
-        return json.loads(content)
+        parsed = json.loads(content)
+        return parsed if isinstance(parsed, dict) else None
     except json.JSONDecodeError:
         pass
 
-    match = re.search(r"\{.*\}", content, flags=re.DOTALL)
-    if not match:
-        return None
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r"\{", content):
+        try:
+            parsed, _ = decoder.raw_decode(content[match.start():])
+        except json.JSONDecodeError:
+            continue
 
-    try:
-        return json.loads(match.group(0))
-    except json.JSONDecodeError:
-        return None
+        if isinstance(parsed, dict):
+            return parsed
+
+    return None
 
 
 def _normalize_for_match(value):

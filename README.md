@@ -57,6 +57,14 @@ export MODEL="qwen3.6-27b"
 export TIMEOUT_SECONDS="30"
 ```
 
+Optional task-specific model overrides:
+
+```bash
+export CLASSIFIER_MODEL="qwen3.6-27b"
+export SEARCH_HINTS_MODEL="qwen3.6-27b"
+export MATCH_PROFILE_MODEL="qwen3.6-27b"
+```
+
 Install dependencies:
 
 ```bash
