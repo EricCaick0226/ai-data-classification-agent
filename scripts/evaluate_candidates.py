@@ -51,7 +51,7 @@ def main():
         offset=args.offset,
         limit=args.limit,
     )
-    rule_catalog = load_rule_catalog(args.rules)
+    rule_catalog = load_rule_catalog(args.rules, ai_rules_path=args.ai_rules)
 
     reset_metrics()
     eval_rows = list(eval_df.iterrows())
@@ -91,6 +91,7 @@ def main():
         result_df=result_df,
         input_path=args.input,
         rules_path=args.rules,
+        ai_rules_path=args.ai_rules,
         candidate_limit=args.candidate_limit,
         search_hints_mode=args.search_hints_mode,
         metrics=get_metrics(),
@@ -135,6 +136,14 @@ def parse_args():
         "--rules",
         default=str(DEFAULT_RULES),
         help="Rule Excel path.",
+    )
+    parser.add_argument(
+        "--ai-rules",
+        default=None,
+        help=(
+            "Optional AI-generated rule workbook with classification_rules and "
+            "rule_context sheets. With --rules, it only supplements matching paths."
+        ),
     )
     parser.add_argument(
         "--candidate-limit",
@@ -275,6 +284,7 @@ def _build_summary(
     result_df,
     input_path,
     rules_path,
+    ai_rules_path,
     candidate_limit,
     search_hints_mode,
     metrics,
@@ -285,6 +295,7 @@ def _build_summary(
     return {
         "input": input_path,
         "rules": rules_path,
+        "ai_rules": ai_rules_path or "",
         "candidate_limit": candidate_limit,
         "search_hints_mode": search_hints_mode,
         "search_hints_llm_calls": metrics.get("search_hints_llm_calls", 0),
@@ -304,6 +315,8 @@ def _print_summary(summary, result_df):
     print("Candidate Recall Summary")
     print(f"input: {summary['input']}")
     print(f"rules: {summary['rules']}")
+    if summary.get("ai_rules"):
+        print(f"ai_rules: {summary['ai_rules']}")
     print(f"candidate_limit: {summary['candidate_limit']}")
     print(f"search_hints_mode: {summary['search_hints_mode']}")
     print(f"search_hints_llm_calls: {summary['search_hints_llm_calls']}")

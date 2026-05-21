@@ -140,6 +140,7 @@ def _build_messages(column_info, candidate_rules):
             "path": rule["classification_path"],
             "level": rule["recommended_level"],
             "description_terms": _description_terms(rule, source_text),
+            "context_terms": _context_terms(rule, source_text),
             "terms": _matched_terms(source_text, rule),
         }
         for index, rule in enumerate(candidate_rules, start=1)
@@ -150,8 +151,8 @@ def _build_messages(column_info, candidate_rules):
         "只能从候选 path 中选一条，不能创造路径或等级。"
         "table_name、column_name、column_type、description 都是证据。"
         "如果 table/column 是缩写、编码或泛词，降低权重；可读、具体的中文业务描述权重更高。"
-        "核心任务是比较字段业务语义与候选 path、description_terms 的匹配程度。"
-        "description_terms 来自规则 Excel 的分类说明关键词，不是完整说明。"
+        "核心任务是比较字段业务语义与候选 path、description_terms、context_terms 的匹配程度。"
+        "description_terms 来自人工规则 Excel；context_terms 来自可选补充规则表，只能辅助判断。"
         "rank/score 是程序召回参考；没有明确语义冲突时优先靠前候选。"
         "当宽泛业务域候选与更具体的数据对象候选冲突时，优先匹配字段中明确出现的具体对象。"
         "interface/api/返回/响应/query result 优先接口或查询类候选。"
@@ -216,6 +217,27 @@ def _build_column_text(column_info):
 
 def _description_terms(rule, source_text, limit=6):
     terms = _extract_compact_terms(rule.get("classification_description", ""))
+    if not terms:
+        return []
+
+    matched_terms = [
+        term for term in terms
+        if _normalize_for_match(term) in source_text
+    ]
+    selected_terms = []
+    for term in matched_terms + terms:
+        if term in selected_terms:
+            continue
+
+        selected_terms.append(term)
+        if len(selected_terms) >= limit:
+            break
+
+    return selected_terms
+
+
+def _context_terms(rule, source_text, limit=8):
+    terms = _extract_compact_terms(rule.get("classification_context", ""))
     if not terms:
         return []
 
