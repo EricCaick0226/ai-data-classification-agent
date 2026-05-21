@@ -55,6 +55,38 @@ GENERIC_HINT_TERMS = {
     "content",
     "record",
 }
+GENERIC_ATTRIBUTE_LABELS = {
+    "date",
+    "time",
+    "status",
+    "type",
+    "code",
+    "number",
+    "name",
+    "amount",
+    "result",
+    "content",
+    "reason",
+    "flag",
+    "remark",
+    "remarks",
+    "时间",
+    "日期",
+    "状态",
+    "类型",
+    "代码",
+    "编号",
+    "号码",
+    "名称",
+    "金额",
+    "结果",
+    "内容",
+    "原因",
+    "标志",
+    "标识",
+    "备注",
+    "说明",
+}
 
 
 def generate_search_hints(column_info):
@@ -107,7 +139,7 @@ def generate_search_hints_batch(column_infos, rule_keywords=None):
         )
         return cleaned
 
-    cleaned = _clean_batch_hints(parsed, len(column_infos))
+    cleaned = _clean_batch_hints(parsed, column_infos)
     _print_debug_raw_response(
         column_infos=column_infos,
         raw_response=content,
@@ -302,7 +334,8 @@ def _build_batch_messages(column_infos, rule_keywords=None):
     ]
 
 
-def _clean_batch_hints(parsed, expected_count):
+def _clean_batch_hints(parsed, column_infos):
+    expected_count = len(column_infos)
     results = {str(index): [] for index in range(expected_count)}
     items = parsed.get("items", [])
     if not isinstance(items, list):
@@ -316,7 +349,11 @@ def _clean_batch_hints(parsed, expected_count):
         if field_id not in results:
             continue
 
-        results[field_id] = _clean_hint_list(item.get("search_hints", []), 4)
+        hints = _clean_hint_list(item.get("search_hints", []), 4)
+        if _is_attribute_only_field(column_infos[int(field_id)]):
+            hints = []
+
+        results[field_id] = hints
 
     return results
 
@@ -353,6 +390,60 @@ def _is_useful_hint(value):
         return len(value) >= 3 and value not in GENERIC_HINT_TERMS
 
     return len(value) >= 2
+
+
+def _is_attribute_only_field(column_info):
+    labels = _semantic_field_labels(column_info)
+    if not labels:
+        return False
+
+    if any(_has_specific_attribute_object(label) for label in labels):
+        return False
+
+    return all(label in GENERIC_ATTRIBUTE_LABELS for label in labels)
+
+
+def _has_specific_attribute_object(label):
+    for suffix in GENERIC_ATTRIBUTE_LABELS:
+        if not label.endswith(suffix) or len(label) <= len(suffix) + 1:
+            continue
+
+        prefix = label[: -len(suffix)]
+        if prefix and prefix not in GENERIC_HINT_TERMS | GENERIC_ATTRIBUTE_LABELS:
+            return True
+
+    return False
+
+
+def _semantic_field_labels(column_info):
+    labels = []
+    for key in (
+        "business_term",
+        "业务术语",
+        "字段注释",
+        "column_description",
+        "remarks",
+    ):
+        label = _last_label_part(column_info.get(key, ""))
+        if label and label not in labels:
+            labels.append(label)
+
+    return labels
+
+
+def _last_label_part(value):
+    normalized_value = _normalize_for_match(value)
+    if not normalized_value:
+        return ""
+
+    parts = [
+        part for part in re.split(r"[\s,，;；|/／、]+", str(value or "").strip())
+        if part.strip()
+    ]
+    if not parts:
+        return normalized_value
+
+    return _normalize_for_match(parts[-1])
 
 
 def _parse_json_object(content):
