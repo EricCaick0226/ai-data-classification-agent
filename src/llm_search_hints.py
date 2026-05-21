@@ -6,11 +6,24 @@ import time
 from llm_metrics import add_metric, increment_metric
 
 
+def _env_int(name, default, minimum=None):
+    try:
+        value = int(os.getenv(name, str(default)))
+    except ValueError:
+        value = default
+
+    if minimum is not None:
+        return max(minimum, value)
+
+    return value
+
+
 API_KEY = os.getenv("DASHSCOPE_API_KEY")
 BASE_URL = os.getenv("OPENAI_BASE_URL", "http://mc-llm-api.dev.mchz.com.cn/v1")
 MODEL = os.getenv("SEARCH_HINTS_MODEL", "qwen3.6-27b")
 TIMEOUT_SECONDS = float(os.getenv("TIMEOUT_SECONDS", "30"))
-LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "0"))
+LLM_MAX_RETRIES = _env_int("LLM_MAX_RETRIES", 0, minimum=0)
+SEARCH_HINTS_MAX_TOKENS = _env_int("SEARCH_HINTS_MAX_TOKENS", 220, minimum=80)
 SEARCH_HINTS_MODES = {"off", "always", "auto"}
 _CLIENT = None
 _CLIENT_CONFIG = None
@@ -63,20 +76,130 @@ def generate_search_hints_batch(column_infos):
             model=MODEL,
             messages=_build_batch_messages(column_infos),
             temperature=0,
+            max_tokens=SEARCH_HINTS_MAX_TOKENS,
         )
+    except Exception as exc:
+        cleaned = {str(index): [] for index in range(len(column_infos))}
+        _print_debug_error(
+            column_infos=column_infos,
+            error=exc,
+            elapsed_seconds=time.perf_counter() - started_at,
+            cleaned=cleaned,
+        )
+        raise
     finally:
         add_metric("search_hints_llm_seconds", time.perf_counter() - started_at)
 
     content = response.choices[0].message.content or ""
     parsed = _parse_json_object(content)
     if parsed is None:
-        return {str(index): [] for index in range(len(column_infos))}
+        cleaned = {str(index): [] for index in range(len(column_infos))}
+        _print_debug_raw_response(
+            column_infos=column_infos,
+            raw_response=content,
+            parsed=None,
+            cleaned=cleaned,
+        )
+        return cleaned
 
-    return _clean_batch_hints(parsed, len(column_infos))
+    cleaned = _clean_batch_hints(parsed, len(column_infos))
+    _print_debug_raw_response(
+        column_infos=column_infos,
+        raw_response=content,
+        parsed=parsed,
+        cleaned=cleaned,
+    )
+    return cleaned
 
 
 def _is_enabled():
     return _search_hints_mode() != "off"
+
+
+def _print_debug_raw_response(column_infos, raw_response, parsed, cleaned):
+    if not _truthy_env("SEARCH_HINTS_DEBUG_RAW"):
+        return
+
+    print("\n[SearchHintsRaw] batch_input", flush=True)
+    for index, column_info in enumerate(column_infos):
+        print(
+            "  field_id={field_id} table={table} column={column} "
+            "description={description}".format(
+                field_id=index,
+                table=column_info.get("table_name", ""),
+                column=column_info.get("column_name", ""),
+                description=column_info.get("column_description", ""),
+            ),
+            flush=True,
+        )
+
+    print("[SearchHintsRaw] raw_response:", flush=True)
+    print(_truncate_debug_text(raw_response), flush=True)
+
+    if parsed is None:
+        print("[SearchHintsRaw] parsed_json: <parse_failed>", flush=True)
+    else:
+        print("[SearchHintsRaw] parsed_json:", flush=True)
+        print(
+            _truncate_debug_text(json.dumps(parsed, ensure_ascii=False)),
+            flush=True,
+        )
+
+    print("[SearchHintsRaw] cleaned_hints:", flush=True)
+    print(json.dumps(cleaned, ensure_ascii=False), flush=True)
+
+
+def _print_debug_error(column_infos, error, elapsed_seconds, cleaned):
+    if not _truthy_env("SEARCH_HINTS_DEBUG_RAW"):
+        return
+
+    print("\n[SearchHintsRaw] batch_input", flush=True)
+    for index, column_info in enumerate(column_infos):
+        print(
+            "  field_id={field_id} table={table} column={column} "
+            "description={description}".format(
+                field_id=index,
+                table=column_info.get("table_name", ""),
+                column=column_info.get("column_name", ""),
+                description=column_info.get("column_description", ""),
+            ),
+            flush=True,
+        )
+
+    print("[SearchHintsRaw] request_error:", flush=True)
+    print(
+        "{error_type}: {error} elapsed={elapsed:.2f}s model={model} "
+        "timeout={timeout}s".format(
+            error_type=type(error).__name__,
+            error=error,
+            elapsed=elapsed_seconds,
+            model=MODEL,
+            timeout=TIMEOUT_SECONDS,
+        ),
+        flush=True,
+    )
+    print("[SearchHintsRaw] cleaned_hints:", flush=True)
+    print(json.dumps(cleaned, ensure_ascii=False), flush=True)
+
+
+def _truthy_env(name):
+    return os.getenv(name, "").strip().lower() in {"1", "true", "yes", "y", "on"}
+
+
+def _truncate_debug_text(value):
+    limit = _debug_raw_max_chars()
+    text = str(value or "")
+    if len(text) <= limit:
+        return text
+
+    return text[:limit] + f"... <truncated {len(text) - limit} chars>"
+
+
+def _debug_raw_max_chars():
+    try:
+        return max(500, int(os.getenv("SEARCH_HINTS_DEBUG_MAX_CHARS", "6000")))
+    except ValueError:
+        return 6000
 
 
 def _search_hints_mode():
@@ -125,6 +248,7 @@ def _build_batch_messages(column_infos):
         "table_name 和 column_name 可能是混乱缩写；只有可读、具体时才作为辅助上下文。"
         "请优先根据业务描述、业务术语、备注等中文语义，生成可能出现在分类说明中的检索短语。"
         "短语应优先表达业务对象、用途、场景、风险因素或数据内容的上位语义。"
+        "每个字段最多 4 个短语；不要解释、不要推理过程。"
         "如果字段语义过于泛化且没有上下文，返回空列表。"
         "避免输出泛词，例如'信息''数据''记录''结果''状态''类型''代码''金额''名称'。"
         "只返回一个 JSON 对象，不要输出 Markdown 或解释性前后缀。"
@@ -149,7 +273,7 @@ def _build_batch_messages(column_infos):
                 {
                     "field_id": "必须与输入 field_id 一致",
                     "search_hints": [
-                        "用于规则召回的短词或短语，最多 8 个，不要包含分类路径"
+                        "用于规则召回的短词或短语，最多 4 个，不要包含分类路径"
                     ],
                 }
             ]
@@ -179,7 +303,7 @@ def _clean_batch_hints(parsed, expected_count):
         if field_id not in results:
             continue
 
-        results[field_id] = _clean_hint_list(item.get("search_hints", []), 8)
+        results[field_id] = _clean_hint_list(item.get("search_hints", []), 4)
 
     return results
 

@@ -29,6 +29,8 @@ def main():
     args = parse_args()
     os.environ["LLM_MATCH_PROFILE_MODE"] = "off"
     os.environ["LLM_SEARCH_HINTS_MODE"] = args.search_hints_mode
+    if args.show_search_hints or args.show_search_hints_raw:
+        os.environ["SEARCH_HINTS_DEBUG_RAW"] = "1"
     sys.path.insert(0, str(SRC_DIR))
 
     from llm_metrics import get_metrics, reset_metrics
@@ -59,7 +61,7 @@ def main():
     )
     search_hints_prepare_seconds = time.perf_counter() - search_hints_started_at
     _print_search_hints_status(search_hints_status, search_hints_prepare_seconds)
-    if args.show_search_hints:
+    if args.show_search_hints or args.show_search_hints_raw:
         _print_search_hints_details(
             eval_rows=eval_rows,
             column_infos=column_infos,
@@ -155,6 +157,13 @@ def parse_args():
         help=(
             "Print fields that triggered search hints, the returned hints, "
             "and the post-hint candidate rank."
+        ),
+    )
+    parser.add_argument(
+        "--show-search-hints-raw",
+        action="store_true",
+        help=(
+            "Print raw search-hints LLM responses, parsed JSON, and cleaned hints."
         ),
     )
     return parser.parse_args()
