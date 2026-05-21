@@ -2,6 +2,7 @@ import argparse
 import os
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import pandas as pd
@@ -71,24 +72,23 @@ def main():
 
     reset_metrics()
     started_at = time.perf_counter()
-    results = []
+    eval_rows = list(eval_df.iterrows())
+    column_infos = [_column_info(row) for _, row in eval_rows]
+    search_hints_status = rule_catalog.prepare_search_hints(
+        column_infos,
+        batch_size=args.search_hints_batch_size,
+    )
+    if not args.quiet:
+        _print_search_hints_status(search_hints_status)
 
-    total_rows = len(eval_df)
-    for position, (_, row) in enumerate(eval_df.iterrows(), start=1):
-        column_info = _column_info(row)
-        if not args.quiet:
-            _print_row_start(position, total_rows, column_info)
-
-        row_started_at = time.perf_counter()
-        actual = classify_column(column_info, rule_catalog)
-        compared = _compare_result(row, actual)
-        results.append(compared)
-
-        if not args.quiet:
-            _print_row_finish(
-                compared=compared,
-                elapsed_seconds=time.perf_counter() - row_started_at,
-            )
+    results = _evaluate_rows(
+        eval_rows=eval_rows,
+        column_infos=column_infos,
+        rule_catalog=rule_catalog,
+        classify_column=classify_column,
+        workers=args.classifier_workers,
+        quiet=args.quiet,
+    )
 
     elapsed_seconds = time.perf_counter() - started_at
     result_df = pd.DataFrame(results, columns=RESULT_COLUMNS)
@@ -102,6 +102,7 @@ def main():
         metrics=metrics,
         match_profile_status=rule_catalog.match_profile_status or {},
         search_hints_mode=args.search_hints_mode,
+        classifier_workers=args.classifier_workers,
     )
 
     _print_summary(summary, result_df)
@@ -140,6 +141,18 @@ def parse_args():
         help="Whether to use LLM-generated search hints for candidate recall.",
     )
     parser.add_argument(
+        "--search-hints-batch-size",
+        type=int,
+        default=_env_int("SEARCH_HINTS_BATCH_SIZE", 5),
+        help="How many weak-recall columns to send in one search-hints request.",
+    )
+    parser.add_argument(
+        "--classifier-workers",
+        type=int,
+        default=_env_int("CLASSIFIER_WORKERS", 3),
+        help="How many classifier LLM requests to run concurrently.",
+    )
+    parser.add_argument(
         "--output",
         default=None,
         help="Optional per-row evaluation CSV output path.",
@@ -162,6 +175,13 @@ def parse_args():
         help="Suppress per-row progress logs.",
     )
     return parser.parse_args()
+
+
+def _env_int(name, default):
+    try:
+        return int(os.getenv(name, str(default)))
+    except ValueError:
+        return default
 
 
 def _read_eval_input(input_path):
@@ -200,11 +220,113 @@ def _column_info(row):
     }
 
 
+def _evaluate_rows(
+    eval_rows,
+    column_infos,
+    rule_catalog,
+    classify_column,
+    workers,
+    quiet,
+):
+    workers = max(1, int(workers or 1))
+    total_rows = len(eval_rows)
+    if workers == 1 or total_rows <= 1:
+        return _evaluate_rows_sequential(
+            eval_rows=eval_rows,
+            column_infos=column_infos,
+            rule_catalog=rule_catalog,
+            classify_column=classify_column,
+            quiet=quiet,
+        )
+
+    if not quiet:
+        print(f"[Classifier] workers={workers}", flush=True)
+
+    results = [None] * total_rows
+    futures = {}
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        for index, ((_, row), column_info) in enumerate(zip(eval_rows, column_infos)):
+            if not quiet:
+                _print_row_start(index + 1, total_rows, column_info)
+
+            future = executor.submit(
+                _classify_and_compare,
+                classify_column,
+                column_info,
+                rule_catalog,
+                row,
+            )
+            futures[future] = index
+
+        for future in as_completed(futures):
+            index = futures[future]
+            compared, elapsed_seconds = future.result()
+            results[index] = compared
+            if not quiet:
+                _print_row_finish(
+                    compared=compared,
+                    elapsed_seconds=elapsed_seconds,
+                )
+
+    return results
+
+
+def _evaluate_rows_sequential(
+    eval_rows,
+    column_infos,
+    rule_catalog,
+    classify_column,
+    quiet,
+):
+    results = []
+    total_rows = len(eval_rows)
+    for position, ((_, row), column_info) in enumerate(
+        zip(eval_rows, column_infos),
+        start=1,
+    ):
+        if not quiet:
+            _print_row_start(position, total_rows, column_info)
+
+        compared, elapsed_seconds = _classify_and_compare(
+            classify_column=classify_column,
+            column_info=column_info,
+            rule_catalog=rule_catalog,
+            row=row,
+        )
+        results.append(compared)
+
+        if not quiet:
+            _print_row_finish(
+                compared=compared,
+                elapsed_seconds=elapsed_seconds,
+            )
+
+    return results
+
+
+def _classify_and_compare(classify_column, column_info, rule_catalog, row):
+    row_started_at = time.perf_counter()
+    actual = classify_column(column_info, rule_catalog)
+    compared = _compare_result(row, actual)
+    return compared, time.perf_counter() - row_started_at
+
+
 def _print_row_start(position, total_rows, column_info):
     table_name = column_info.get("table_name", "")
     column_name = column_info.get("column_name", "")
     print(
         f"[{position}/{total_rows}] Classifying {table_name}.{column_name} ...",
+        flush=True,
+    )
+
+
+def _print_search_hints_status(status):
+    if not status.get("enabled"):
+        return
+
+    print(
+        "[SearchHints] mode={mode} weak_columns={candidate_columns} "
+        "batch_size={batch_size} batch_calls={batch_calls}".format(**status),
         flush=True,
     )
 
@@ -219,8 +341,10 @@ def _print_row_finish(compared, elapsed_seconds):
         reason = f" reason={reason}"
 
     print(
-        "  -> {status} path={path} level={level} review={review} "
+        "  -> {table}.{column} {status} path={path} level={level} review={review} "
         "rank={rank} elapsed={elapsed:.2f}s{reason}".format(
+            table=compared["table_name"],
+            column=compared["column_name"],
             status=status,
             path=compared["actual_classification_path"] or "<empty>",
             level=compared["actual_security_level"] or "<empty>",
@@ -298,6 +422,7 @@ def _build_summary(
     metrics,
     match_profile_status,
     search_hints_mode,
+    classifier_workers,
 ):
     total = len(result_df)
     classified = int(result_df["actual_classification_path"].astype(bool).sum())
@@ -309,6 +434,7 @@ def _build_summary(
         "rules": rules_path,
         "match_profile_status": match_profile_status,
         "search_hints_mode": search_hints_mode,
+        "classifier_workers": classifier_workers,
         "total": total,
         "classified": classified,
         "review_required": review_required,
@@ -320,6 +446,7 @@ def _build_summary(
         "first_llm_seconds": round(metrics.get("match_profile_llm_seconds", 0), 2),
         "search_hints_llm_calls": metrics.get("search_hints_llm_calls", 0),
         "search_hints_llm_seconds": round(metrics.get("search_hints_llm_seconds", 0), 2),
+        "program_auto_accepts": metrics.get("program_auto_accepts", 0),
         "classifier_llm_calls": metrics.get("classifier_llm_calls", 0),
         "classifier_llm_seconds": round(metrics.get("classifier_llm_seconds", 0), 2),
         "elapsed_seconds": round(elapsed_seconds, 2),
@@ -333,6 +460,7 @@ def _print_summary(summary, result_df):
     print(f"rules: {summary['rules']}")
     print(f"match_profile_status: {summary['match_profile_status']}")
     print(f"search_hints_mode: {summary['search_hints_mode']}")
+    print(f"classifier_workers: {summary['classifier_workers']}")
     print(f"total: {summary['total']}")
     print(f"classified: {summary['classified']}")
     print(f"review_required: {summary['review_required']}")
@@ -342,6 +470,7 @@ def _print_summary(summary, result_df):
     print(f"all_accuracy: {summary['all_accuracy']:.4f}")
     print(f"search_hints_llm_calls: {summary['search_hints_llm_calls']}")
     print(f"search_hints_llm_seconds: {summary['search_hints_llm_seconds']}")
+    print(f"program_auto_accepts: {summary['program_auto_accepts']}")
     print(f"first_llm_calls: {summary['first_llm_calls']}")
     print(f"first_llm_seconds: {summary['first_llm_seconds']}")
     print(f"classifier_llm_calls: {summary['classifier_llm_calls']}")

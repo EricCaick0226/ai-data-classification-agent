@@ -8,7 +8,7 @@ from llm_metrics import add_metric, increment_metric
 
 API_KEY = os.getenv("DASHSCOPE_API_KEY")
 BASE_URL = os.getenv("OPENAI_BASE_URL", "http://mc-llm-api.dev.mchz.com.cn/v1")
-MODEL = os.getenv("SEARCH_HINTS_MODEL", os.getenv("MODEL", "qwen3.6-27b"))
+MODEL = os.getenv("SEARCH_HINTS_MODEL", "qwen3.6-27b")
 TIMEOUT_SECONDS = float(os.getenv("TIMEOUT_SECONDS", "30"))
 LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "0"))
 SEARCH_HINTS_MODES = {"off", "always", "auto"}
@@ -43,8 +43,17 @@ GENERIC_HINT_TERMS = {
 
 
 def generate_search_hints(column_info):
+    batch_result = generate_search_hints_batch([column_info])
+    return batch_result.get("0", [])
+
+
+def generate_search_hints_batch(column_infos):
+    column_infos = list(column_infos or [])
+    if not column_infos:
+        return {}
+
     if not _is_enabled() or not API_KEY:
-        return []
+        return {str(index): [] for index in range(len(column_infos))}
 
     client = _build_client()
     increment_metric("search_hints_llm_calls")
@@ -52,7 +61,7 @@ def generate_search_hints(column_info):
     try:
         response = client.chat.completions.create(
             model=MODEL,
-            messages=_build_messages(column_info),
+            messages=_build_batch_messages(column_infos),
             temperature=0,
         )
     finally:
@@ -61,9 +70,9 @@ def generate_search_hints(column_info):
     content = response.choices[0].message.content or ""
     parsed = _parse_json_object(content)
     if parsed is None:
-        return []
+        return {str(index): [] for index in range(len(column_infos))}
 
-    return _clean_hint_list(parsed.get("search_hints", []), 8)
+    return _clean_batch_hints(parsed, len(column_infos))
 
 
 def _is_enabled():
@@ -108,27 +117,37 @@ def _build_client():
     return _CLIENT
 
 
-def _build_messages(column_info):
+def _build_batch_messages(column_infos):
     system_prompt = (
-        "你负责为数据库字段生成用于标准分类规则召回的检索提示词。"
+        "你负责为多个数据库字段批量生成用于标准分类规则召回的检索提示词。"
         "输入只有字段元数据，不包含标准分类候选。"
         "你的任务不是分类，也不是判断安全等级，不能输出分类路径。"
-        "请根据 table_name、column_name、column_type、column_description 推断可能的业务语义，"
+        "请根据每个字段的 table_name、column_name、column_type、column_description 推断可能的业务语义，"
         "生成少量有助于检索标准规则的短词或短语。"
         "如果字段语义过于泛化且没有上下文，返回空列表。"
         "避免输出泛词，例如'信息''数据''记录''结果''状态''类型''代码''金额''名称'。"
         "只返回一个 JSON 对象，不要输出 Markdown 或解释性前后缀。"
     )
-    user_prompt = {
-        "column": {
+    columns = [
+        {
+            "field_id": str(index),
             "table_name": column_info.get("table_name", ""),
             "column_name": column_info.get("column_name", ""),
             "column_type": column_info.get("column_type", ""),
             "column_description": column_info.get("column_description", ""),
-        },
+        }
+        for index, column_info in enumerate(column_infos)
+    ]
+    user_prompt = {
+        "columns": columns,
         "required_output_schema": {
-            "search_hints": [
-                "用于规则召回的短词或短语，最多 8 个，不要包含分类路径"
+            "items": [
+                {
+                    "field_id": "必须与输入 field_id 一致",
+                    "search_hints": [
+                        "用于规则召回的短词或短语，最多 8 个，不要包含分类路径"
+                    ],
+                }
             ]
         },
     }
@@ -140,6 +159,25 @@ def _build_messages(column_info):
             "content": json.dumps(user_prompt, ensure_ascii=False),
         },
     ]
+
+
+def _clean_batch_hints(parsed, expected_count):
+    results = {str(index): [] for index in range(expected_count)}
+    items = parsed.get("items", [])
+    if not isinstance(items, list):
+        return results
+
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+
+        field_id = str(item.get("field_id", "")).strip()
+        if field_id not in results:
+            continue
+
+        results[field_id] = _clean_hint_list(item.get("search_hints", []), 8)
+
+    return results
 
 
 def _clean_hint_list(values, limit):

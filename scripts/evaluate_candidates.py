@@ -1,6 +1,7 @@
 import argparse
 import os
 import sys
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -42,9 +43,18 @@ def main():
     rule_catalog = load_rule_catalog(args.rules)
 
     reset_metrics()
+    eval_rows = list(eval_df.iterrows())
+    column_infos = [_column_info(row) for _, row in eval_rows]
+    search_hints_started_at = time.perf_counter()
+    search_hints_status = rule_catalog.prepare_search_hints(
+        column_infos,
+        batch_size=args.search_hints_batch_size,
+    )
+    search_hints_prepare_seconds = time.perf_counter() - search_hints_started_at
+    _print_search_hints_status(search_hints_status, search_hints_prepare_seconds)
+
     rows = []
-    for _, row in eval_df.iterrows():
-        column_info = _column_info(row)
+    for (_, row), column_info in zip(eval_rows, column_infos):
         candidates = rule_catalog.get_candidate_rules(
             column_info,
             limit=args.candidate_limit,
@@ -71,7 +81,7 @@ def main():
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Evaluate program candidate recall without LLM calls."
+        description="Evaluate candidate recall before final LLM classification."
     )
     parser.add_argument(
         "--input",
@@ -96,6 +106,12 @@ def parse_args():
         help="Whether to use LLM-generated search hints for candidate recall.",
     )
     parser.add_argument(
+        "--search-hints-batch-size",
+        type=int,
+        default=_env_int("SEARCH_HINTS_BATCH_SIZE", 5),
+        help="How many weak-recall columns to send in one search-hints request.",
+    )
+    parser.add_argument(
         "--limit",
         type=int,
         default=None,
@@ -113,6 +129,13 @@ def parse_args():
         help="Optional per-row candidate evaluation CSV output path.",
     )
     return parser.parse_args()
+
+
+def _env_int(name, default):
+    try:
+        return int(os.getenv(name, str(default)))
+    except ValueError:
+        return default
 
 
 def _read_eval_input(input_path):
@@ -193,6 +216,7 @@ def _build_summary(
         "candidate_limit": candidate_limit,
         "search_hints_mode": search_hints_mode,
         "search_hints_llm_calls": metrics.get("search_hints_llm_calls", 0),
+        "search_hints_llm_seconds": round(metrics.get("search_hints_llm_seconds", 0), 2),
         "total": len(result_df),
         "labeled_total": len(labeled_df),
         "review_expected_total": len(review_df),
@@ -211,6 +235,7 @@ def _print_summary(summary, result_df):
     print(f"candidate_limit: {summary['candidate_limit']}")
     print(f"search_hints_mode: {summary['search_hints_mode']}")
     print(f"search_hints_llm_calls: {summary['search_hints_llm_calls']}")
+    print(f"search_hints_llm_seconds: {summary['search_hints_llm_seconds']}")
     print(f"total: {summary['total']}")
     print(f"labeled_total: {summary['labeled_total']}")
     print(f"review_expected_total: {summary['review_expected_total']}")
@@ -241,6 +266,18 @@ def _print_summary(summary, result_df):
                 top5=row["top_5_candidates"],
             )
         )
+
+
+def _print_search_hints_status(status, elapsed_seconds):
+    if not status.get("enabled"):
+        return
+
+    print(
+        "[SearchHints] mode={mode} weak_columns={candidate_columns} "
+        "batch_size={batch_size} batch_calls={batch_calls} "
+        "elapsed={elapsed:.2f}s".format(elapsed=elapsed_seconds, **status),
+        flush=True,
+    )
 
 
 def _candidate_rank(expected_path, candidate_paths):

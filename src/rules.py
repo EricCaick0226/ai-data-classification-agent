@@ -1,5 +1,5 @@
 import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import os
 import re
@@ -47,6 +47,7 @@ AMBIGUOUS_FIELD_TOKENS = {
     "plan",
     "value",
     "code",
+    "content",
     "金额",
     "结果",
     "状态",
@@ -55,6 +56,7 @@ AMBIGUOUS_FIELD_TOKENS = {
     "方案",
     "数值",
     "代码",
+    "内容",
 }
 LOW_INFORMATION_FIELD_TOKENS = AMBIGUOUS_FIELD_TOKENS | {
     "name",
@@ -103,6 +105,56 @@ class RuleCatalog:
     classification_rules: list[dict]
     level_rules: dict[str, dict]
     match_profile_status: dict | None = None
+    search_hints_by_key: dict[str, list[str]] = field(default_factory=dict)
+
+    def prepare_search_hints(self, column_infos, batch_size=5):
+        mode = _search_hints_mode()
+        status = {
+            "enabled": mode != "off",
+            "mode": mode,
+            "candidate_columns": 0,
+            "batch_size": _positive_int(batch_size, 5),
+            "batch_calls": 0,
+        }
+        if mode == "off":
+            return status
+
+        pending = []
+        for column_info in column_infos:
+            if (
+                _is_low_semantic_technical_field(column_info)
+                or _is_low_information_generic_field(column_info)
+            ):
+                continue
+
+            key = _column_search_hints_key(column_info)
+            if key in self.search_hints_by_key:
+                continue
+
+            source_text = _build_column_search_text(column_info)
+            scored_rules = _score_rules(source_text, self.classification_rules)
+            if not _should_generate_search_hints(column_info, scored_rules):
+                self.search_hints_by_key[key] = []
+                continue
+
+            pending.append((key, column_info))
+
+        status["candidate_columns"] = len(pending)
+        if not pending:
+            return status
+
+        batch_size = status["batch_size"]
+        for start_index in range(0, len(pending), batch_size):
+            batch = pending[start_index : start_index + batch_size]
+            batch_hints = _generate_search_hints_batch(
+                [column_info for _, column_info in batch]
+            )
+            status["batch_calls"] += 1
+
+            for batch_index, (key, _) in enumerate(batch):
+                self.search_hints_by_key[key] = batch_hints.get(str(batch_index), [])
+
+        return status
 
     def get_rule_by_path(self, classification_path):
         for rule in self.classification_rules:
@@ -126,7 +178,11 @@ class RuleCatalog:
             column_info=column_info,
             scored_candidates=scored_rules,
         ):
-            search_hints = _generate_search_hints(column_info)
+            key = _column_search_hints_key(column_info)
+            if key in self.search_hints_by_key:
+                search_hints = self.search_hints_by_key[key]
+            else:
+                search_hints = _generate_search_hints(column_info)
             if search_hints:
                 source_text = _build_column_search_text(
                     column_info,
@@ -156,10 +212,15 @@ class RuleCatalog:
 
         rescored_candidates = _score_rules(source_text, wide_candidates)
 
+        final_min_score = _final_candidate_min_score(
+            column_info=column_info,
+            rescored_candidates=rescored_candidates,
+            limit=limit,
+        )
         candidate_rules = [
             _with_candidate_score(rule, score, rank)
             for rank, (score, rule) in enumerate(rescored_candidates, start=1)
-            if score >= MIN_CANDIDATE_SCORE
+            if score >= final_min_score
         ][:limit]
 
         return candidate_rules
@@ -307,6 +368,7 @@ def _build_level_rules(df):
 
 def _score_rule(source_text, rule):
     score = 0
+    directly_matched_terms = set()
 
     for term in rule.get("negative_terms", []):
         if term in source_text:
@@ -318,7 +380,13 @@ def _score_rule(source_text, rule):
             continue
 
         score += term["score"]
+        directly_matched_terms.add(value)
 
+    score += _partial_chinese_overlap_score(
+        source_text=source_text,
+        rule=rule,
+        directly_matched_terms=directly_matched_terms,
+    )
     return score
 
 
@@ -337,6 +405,40 @@ def _score_rules(source_text, rules):
         reverse=True,
     )
     return scored_rules
+
+
+def _partial_chinese_overlap_score(source_text, rule, directly_matched_terms):
+    source_chunks = re.findall(r"[\u4e00-\u9fff]+", source_text)
+    if not source_chunks:
+        return 0
+
+    best_bonus = 0
+    for term in rule.get("match_terms", []):
+        value = term["value"]
+        if value in directly_matched_terms:
+            continue
+
+        if term["score"] < 3:
+            continue
+
+        if re.fullmatch(r"[a-zA-Z0-9_]+", value):
+            continue
+
+        for term_chunk in re.findall(r"[\u4e00-\u9fff]+", value):
+            if len(term_chunk) < 4:
+                continue
+
+            for source_chunk in source_chunks:
+                overlap = _longest_common_substring_length(term_chunk, source_chunk)
+                if overlap >= 3:
+                    best_bonus = max(best_bonus, 2)
+                elif overlap >= 2:
+                    best_bonus = max(best_bonus, 1)
+
+                if best_bonus == 2:
+                    return best_bonus
+
+    return best_bonus
 
 
 def _should_enrich_with_llm_profile(
@@ -396,6 +498,20 @@ def _with_candidate_score(rule, score, rank):
     rule["program_match_score"] = score
     rule["candidate_rank"] = rank
     return rule
+
+
+def _final_candidate_min_score(column_info, rescored_candidates, limit):
+    if not _is_ambiguous_column(column_info):
+        return MIN_CANDIDATE_SCORE
+
+    strong_candidate_count = sum(
+        1 for score, _ in rescored_candidates
+        if score >= MIN_CANDIDATE_SCORE
+    )
+    if strong_candidate_count < limit:
+        return WIDE_MIN_CANDIDATE_SCORE
+
+    return MIN_CANDIDATE_SCORE
 
 
 def _copy_candidate_rule(rule):
@@ -460,6 +576,36 @@ def _generate_search_hints(column_info):
         return generate_search_hints(column_info)
     except Exception:
         return []
+
+
+def _generate_search_hints_batch(column_infos):
+    try:
+        from llm_search_hints import generate_search_hints_batch
+    except ImportError:
+        return {}
+
+    try:
+        return generate_search_hints_batch(column_infos)
+    except Exception:
+        return {}
+
+
+def _column_search_hints_key(column_info):
+    values = [
+        column_info.get("table_name", ""),
+        column_info.get("column_name", ""),
+        column_info.get("column_type", ""),
+        column_info.get("column_description", ""),
+        column_info.get("remarks", ""),
+    ]
+    return "\n".join(_normalize_cell(value) for value in values)
+
+
+def _positive_int(value, default):
+    try:
+        return max(1, int(value))
+    except (TypeError, ValueError):
+        return default
 
 
 def _has_ascii_metadata(column_info):

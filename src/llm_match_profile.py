@@ -8,7 +8,7 @@ from llm_metrics import add_metric, increment_metric
 
 API_KEY = os.getenv("DASHSCOPE_API_KEY")
 BASE_URL = os.getenv("OPENAI_BASE_URL", "http://mc-llm-api.dev.mchz.com.cn/v1")
-MODEL = os.getenv("MATCH_PROFILE_MODEL", os.getenv("MODEL", "qwen3.6-27b"))
+MODEL = os.getenv("MATCH_PROFILE_MODEL", "qwen3.6-27b")
 TIMEOUT_SECONDS = float(os.getenv("TIMEOUT_SECONDS", "30"))
 LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "0"))
 PROMPT_VERSION = "llm-match-profile-v1"

@@ -1,5 +1,7 @@
 import argparse
 import json
+import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from agent_executor import execute_tool
@@ -103,6 +105,18 @@ def run_agent(
             f"updated_rules={rule_catalog.match_profile_status['updated_rules']}."
         )
 
+    search_hints_status = rule_catalog.prepare_search_hints(
+        column_infos,
+        batch_size=_search_hints_batch_size(),
+    )
+    if search_hints_status.get("enabled"):
+        print(
+            "[Executor] LLM search hints: "
+            f"{search_hints_status['mode']}, "
+            f"weak_columns={search_hints_status['candidate_columns']}, "
+            f"batch_calls={search_hints_status['batch_calls']}."
+        )
+
     classification_results = _classify_each_column(
         column_infos=column_infos,
         rule_catalog=rule_catalog,
@@ -150,25 +164,50 @@ def run_agent(
 
 def _classify_each_column(column_infos, rule_catalog):
     print("\n[Executor] Calling tool: classify_column for each column")
-    classification_results = []
-    for column_info in column_infos:
-        classify_result = execute_tool(
-            "classify_column",
-            column_info=column_info,
+    workers = _classifier_workers()
+    if workers > 1 and len(column_infos) > 1:
+        print(f"[Executor] Classifier workers: {workers}")
+        return _classify_each_column_parallel(
+            column_infos=column_infos,
             rule_catalog=rule_catalog,
+            workers=workers,
         )
 
-        if classify_result["status"] == "success":
-            classification_results.append(classify_result["result"])
-        else:
-            classification_results.append(
-                _classification_error_result(
-                    column_info=column_info,
-                    failure_reason=classify_result.get("message", "Classification failed."),
-                )
-            )
+    classification_results = []
+    for column_info in column_infos:
+        classification_results.append(_classify_one_column(column_info, rule_catalog))
 
     return classification_results
+
+
+def _classify_each_column_parallel(column_infos, rule_catalog, workers):
+    classification_results = [None] * len(column_infos)
+    futures = {}
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        for index, column_info in enumerate(column_infos):
+            future = executor.submit(_classify_one_column, column_info, rule_catalog)
+            futures[future] = index
+
+        for future in as_completed(futures):
+            classification_results[futures[future]] = future.result()
+
+    return classification_results
+
+
+def _classify_one_column(column_info, rule_catalog):
+    classify_result = execute_tool(
+        "classify_column",
+        column_info=column_info,
+        rule_catalog=rule_catalog,
+    )
+
+    if classify_result["status"] == "success":
+        return classify_result["result"]
+
+    return _classification_error_result(
+        column_info=column_info,
+        failure_reason=classify_result.get("message", "Classification failed."),
+    )
 
 
 def _classification_error_result(column_info, failure_reason):
@@ -188,6 +227,20 @@ def _classification_error_result(column_info, failure_reason):
         "failure_reason": failure_reason,
         "candidate_paths": [],
     }
+
+
+def _search_hints_batch_size():
+    try:
+        return max(1, int(os.getenv("SEARCH_HINTS_BATCH_SIZE", "5")))
+    except ValueError:
+        return 5
+
+
+def _classifier_workers():
+    try:
+        return max(1, int(os.getenv("CLASSIFIER_WORKERS", "3")))
+    except ValueError:
+        return 3
 
 
 def _error_result(agent_name, message, details):

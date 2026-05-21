@@ -53,7 +53,6 @@ Set these environment variables before calling the API:
 ```bash
 export DASHSCOPE_API_KEY="your-api-key"
 export OPENAI_BASE_URL="http://mc-llm-api.dev.mchz.com.cn/v1"
-export MODEL="qwen3.6-27b"
 export TIMEOUT_SECONDS="30"
 ```
 
@@ -63,6 +62,17 @@ Optional task-specific model overrides:
 export CLASSIFIER_MODEL="qwen3.6-27b"
 export SEARCH_HINTS_MODEL="qwen3.6-27b"
 export MATCH_PROFILE_MODEL="qwen3.6-27b"
+export LLM_MAX_RETRIES="0"
+export SEARCH_HINTS_BATCH_SIZE="5"
+export CLASSIFIER_WORKERS="3"
+export CLASSIFIER_CANDIDATE_LIMIT="7"
+export CLASSIFIER_MAX_TOKENS="300"
+```
+
+Check model availability and latency before running larger evaluations:
+
+```bash
+python3 scripts/check_llm.py --models qwen3.6-27b
 ```
 
 Install dependencies:

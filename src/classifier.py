@@ -1,5 +1,6 @@
 import time
 
+from llm_metrics import increment_metric
 from llm_classifier import classify_column_with_llm, select_visible_candidate_rules
 
 
@@ -27,6 +28,26 @@ def classify_column(column_info, rule_catalog, confidence_threshold=CONFIDENCE_T
             candidate_rules=candidate_rules,
             visible_candidate_rules=visible_candidate_rules,
             llm_result={},
+        )
+
+    program_result = _build_unique_candidate_result(
+        column_info=column_info,
+        rule_catalog=rule_catalog,
+        candidate_rules=candidate_rules,
+        visible_candidate_rules=visible_candidate_rules,
+    )
+    if program_result:
+        increment_metric("program_auto_accepts")
+        return _with_runtime_info(
+            result=program_result,
+            candidate_recall_seconds=candidate_recall_seconds,
+            total_started_at=total_started_at,
+            candidate_rules=candidate_rules,
+            visible_candidate_rules=visible_candidate_rules,
+            llm_result={
+                "model": "program_unique_candidate",
+                "llm_elapsed_seconds": 0,
+            },
         )
 
     llm_result = classify_column_with_llm(
@@ -141,6 +162,38 @@ def _validate_llm_result(llm_result, rule_catalog, confidence_threshold, candida
         "matched_rule": matched_rule,
         "level_rule": level_rule,
     }
+
+
+def _build_unique_candidate_result(
+    column_info,
+    rule_catalog,
+    candidate_rules,
+    visible_candidate_rules,
+):
+    if len(candidate_rules) != 1 or len(visible_candidate_rules) != 1:
+        return None
+
+    matched_rule = candidate_rules[0]
+    recommended_level = matched_rule.get("recommended_level", "")
+    if not recommended_level:
+        return None
+
+    level_rule = rule_catalog.get_level_rule(recommended_level)
+    if level_rule is None:
+        return None
+
+    llm_result = {
+        "basis": "唯一候选规则，程序召回明确。",
+        "confidence": 0.95,
+        "review_required": False,
+    }
+    return _build_valid_result(
+        column_info=column_info,
+        llm_result=llm_result,
+        matched_rule=matched_rule,
+        level_rule=level_rule,
+        candidate_rules=candidate_rules,
+    )
 
 
 def _build_valid_result(column_info, llm_result, matched_rule, level_rule, candidate_rules):
