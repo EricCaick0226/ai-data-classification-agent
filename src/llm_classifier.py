@@ -95,9 +95,22 @@ def _build_messages(column_info, candidate_rules, level_rules):
         "candidate_rank 和 program_match_score 来自程序召回，排名越靠前、分数越高，"
         "表示字面匹配越强；如果没有明确冲突，优先选择靠前候选。"
         "matched_terms 是字段文本实际命中的规则词，只能作为辅助证据。"
-        "选择时要区分字段内容语义和所属表业务对象："
+        "选择前先判断字段角色 field_role："
+        "table_attribute 表示字段只是所属表业务对象的普通属性；"
+        "content_detail 表示字段本身明确是一类独立内容明细；"
+        "process_status 表示字段描述流程状态；"
+        "interface_response 表示字段描述接口请求或返回；"
+        "transaction_value 表示字段描述金额、数量等交易数值；"
+        "identifier_code 表示字段描述编码或标识。"
+        "字段名通用且描述也很短时，默认按 table_attribute 处理。"
         "如果字段只是某个表的一列，应优先归到该表对应的业务对象；"
         "只有当 table_name 或 column_description 明确指向另一个更具体对象时，才选择更具体分类。"
+        "如果 table_name 含 interface、接口、api，或 column_description 含 返回、响应、response，"
+        "应优先考虑接口/查询类候选，不要推断成审批、登记、报销等下游业务结果。"
+        "如果 column_description 含 查询结果、query result，应优先考虑查询/信息查询类候选，"
+        "不要仅因为候选排名靠前就选择登记、审批、缴费等流程动作。"
+        "如果 table_name 指向一个业务表，而 column_name 只是 status、amount、result 等属性，"
+        "不要因为字段值类型选择另一个更宽或更窄的业务流程。"
         "如果候选都缺乏足够依据，返回 review_required=true。"
         "只返回一个 JSON 对象，不要输出 Markdown 或解释性前后缀。"
     )
@@ -111,6 +124,7 @@ def _build_messages(column_info, candidate_rules, level_rules):
             "basis": "简短说明匹配依据",
             "confidence": "0 到 1 的数字",
             "review_required": "布尔值",
+            "field_role": "table_attribute/content_detail/process_status/interface_response/transaction_value/identifier_code 之一",
         },
     }
 
