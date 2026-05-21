@@ -165,6 +165,11 @@ def _compare_result(row, actual):
     actual_path = _clean_value(actual.get("classification_path", ""))
     actual_level = _clean_value(actual.get("security_level", ""))
     actual_review = bool(actual.get("review_required", False))
+    candidate_diagnostics = actual.get("candidate_diagnostics", [])
+    expected_candidate_rank = _candidate_rank(
+        expected_path=expected_path,
+        candidate_diagnostics=candidate_diagnostics,
+    )
 
     path_ok = actual_path == expected_path
     level_ok = actual_level == expected_level
@@ -185,6 +190,8 @@ def _compare_result(row, actual):
         "all_ok": path_ok and level_ok and review_ok,
         "confidence": actual.get("confidence", 0),
         "failure_reason": actual.get("failure_reason", ""),
+        "expected_candidate_rank": expected_candidate_rank,
+        "top_5_candidates": _format_top_candidates(candidate_diagnostics, 5),
         "basis": actual.get("basis", ""),
     }
 
@@ -251,7 +258,8 @@ def _print_summary(summary, result_df):
     for _, row in mismatches.iterrows():
         print(
             "- {table}.{column}: expected=({expected_path}, {expected_level}, review={expected_review}) "
-            "actual=({actual_path}, {actual_level}, review={actual_review}) reason={reason}".format(
+            "actual=({actual_path}, {actual_level}, review={actual_review}) "
+            "candidate_rank={candidate_rank} reason={reason}".format(
                 table=row["table_name"],
                 column=row["column_name"],
                 expected_path=row["expected_classification_path"],
@@ -260,6 +268,7 @@ def _print_summary(summary, result_df):
                 actual_path=row["actual_classification_path"],
                 actual_level=row["actual_security_level"],
                 actual_review=row["actual_review_required"],
+                candidate_rank=row["expected_candidate_rank"],
                 reason=row["failure_reason"],
             )
         )
@@ -274,6 +283,31 @@ def _mean(series):
 
 def _to_bool(value):
     return str(value).strip().lower() in {"1", "true", "yes", "y"}
+
+
+def _candidate_rank(expected_path, candidate_diagnostics):
+    if not expected_path:
+        return 0
+
+    for candidate in candidate_diagnostics:
+        if candidate.get("classification_path") == expected_path:
+            return candidate.get("rank", 0)
+
+    return 0
+
+
+def _format_top_candidates(candidate_diagnostics, limit):
+    values = []
+    for candidate in candidate_diagnostics[:limit]:
+        values.append(
+            "{rank}:{score}:{path}".format(
+                rank=candidate.get("rank", ""),
+                score=candidate.get("score", ""),
+                path=candidate.get("classification_path", ""),
+            )
+        )
+
+    return " | ".join(values)
 
 
 def _clean_value(value):

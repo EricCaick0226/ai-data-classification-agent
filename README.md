@@ -53,7 +53,7 @@ Set these environment variables before calling the API:
 ```bash
 export DASHSCOPE_API_KEY="your-api-key"
 export OPENAI_BASE_URL="http://mc-llm-api.dev.mchz.com.cn/v1"
-export MODEL="qwen-plus"
+export MODEL="qwen3.6-27b"
 export TIMEOUT_SECONDS="30"
 ```
 

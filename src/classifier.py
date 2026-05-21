@@ -127,6 +127,7 @@ def _build_valid_result(column_info, llm_result, matched_rule, level_rule, candi
         "review_required": review_required,
         "failure_reason": "",
         "candidate_paths": _candidate_paths(candidate_rules),
+        "candidate_diagnostics": _candidate_diagnostics(candidate_rules),
     }
 
 
@@ -143,6 +144,7 @@ def _build_review_result(column_info, candidate_rules, failure_reason, llm_resul
         "review_required": True,
         "failure_reason": failure_reason,
         "candidate_paths": _candidate_paths(candidate_rules),
+        "candidate_diagnostics": _candidate_diagnostics(candidate_rules),
         "llm_raw_response": llm_result.get("raw_response", ""),
     }
 
@@ -160,6 +162,17 @@ def _candidate_paths(candidate_rules):
     return [
         rule["classification_path"]
         for rule in candidate_rules[:5]
+    ]
+
+
+def _candidate_diagnostics(candidate_rules):
+    return [
+        {
+            "rank": index,
+            "score": rule.get("program_match_score"),
+            "classification_path": rule["classification_path"],
+        }
+        for index, rule in enumerate(candidate_rules, start=1)
     ]
 
 
