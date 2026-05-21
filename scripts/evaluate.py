@@ -22,6 +22,31 @@ EXPECTED_COLUMNS = [
     "expected_security_level",
     "expected_review_required",
 ]
+RESULT_COLUMNS = [
+    "table_name",
+    "column_name",
+    "expected_classification_path",
+    "actual_classification_path",
+    "expected_security_level",
+    "actual_security_level",
+    "expected_review_required",
+    "actual_review_required",
+    "path_ok",
+    "level_ok",
+    "review_ok",
+    "all_ok",
+    "confidence",
+    "failure_reason",
+    "expected_candidate_rank",
+    "top_5_candidates",
+    "basis",
+    "candidate_count",
+    "visible_candidate_count",
+    "candidate_recall_seconds",
+    "classifier_llm_seconds",
+    "total_elapsed_seconds",
+    "classifier_model",
+]
 MATCH_PROFILE_MODES = {"off", "always", "auto"}
 SEARCH_HINTS_MODES = {"off", "always", "auto"}
 
@@ -48,13 +73,25 @@ def main():
     started_at = time.perf_counter()
     results = []
 
-    for _, row in eval_df.iterrows():
+    total_rows = len(eval_df)
+    for position, (_, row) in enumerate(eval_df.iterrows(), start=1):
         column_info = _column_info(row)
+        if not args.quiet:
+            _print_row_start(position, total_rows, column_info)
+
+        row_started_at = time.perf_counter()
         actual = classify_column(column_info, rule_catalog)
-        results.append(_compare_result(row, actual))
+        compared = _compare_result(row, actual)
+        results.append(compared)
+
+        if not args.quiet:
+            _print_row_finish(
+                compared=compared,
+                elapsed_seconds=time.perf_counter() - row_started_at,
+            )
 
     elapsed_seconds = time.perf_counter() - started_at
-    result_df = pd.DataFrame(results)
+    result_df = pd.DataFrame(results, columns=RESULT_COLUMNS)
     metrics = get_metrics()
     summary = _build_summary(
         result_df=result_df,
@@ -119,6 +156,11 @@ def parse_args():
         default=0,
         help="Skip this many rows before evaluation.",
     )
+    parser.add_argument(
+        "--quiet",
+        action="store_true",
+        help="Suppress per-row progress logs.",
+    )
     return parser.parse_args()
 
 
@@ -158,6 +200,51 @@ def _column_info(row):
     }
 
 
+def _print_row_start(position, total_rows, column_info):
+    table_name = column_info.get("table_name", "")
+    column_name = column_info.get("column_name", "")
+    print(
+        f"[{position}/{total_rows}] Classifying {table_name}.{column_name} ...",
+        flush=True,
+    )
+
+
+def _print_row_finish(compared, elapsed_seconds):
+    status = "ok" if compared["all_ok"] else "mismatch"
+    if compared["actual_review_required"]:
+        status = "review"
+
+    reason = compared["failure_reason"]
+    if reason:
+        reason = f" reason={reason}"
+
+    print(
+        "  -> {status} path={path} level={level} review={review} "
+        "rank={rank} elapsed={elapsed:.2f}s{reason}".format(
+            status=status,
+            path=compared["actual_classification_path"] or "<empty>",
+            level=compared["actual_security_level"] or "<empty>",
+            review=compared["actual_review_required"],
+            rank=compared["expected_candidate_rank"],
+            elapsed=elapsed_seconds,
+            reason=reason,
+        ),
+        flush=True,
+    )
+    print(
+        "     candidates={candidate_count}/{visible_count} "
+        "recall={candidate_recall:.2f}s llm={llm_elapsed:.2f}s "
+        "model={model}".format(
+            candidate_count=compared["candidate_count"],
+            visible_count=compared["visible_candidate_count"],
+            candidate_recall=compared["candidate_recall_seconds"],
+            llm_elapsed=compared["classifier_llm_seconds"],
+            model=compared["classifier_model"] or "<unknown>",
+        ),
+        flush=True,
+    )
+
+
 def _compare_result(row, actual):
     expected_path = _clean_value(row["expected_classification_path"])
     expected_level = _clean_value(row["expected_security_level"])
@@ -193,6 +280,12 @@ def _compare_result(row, actual):
         "expected_candidate_rank": expected_candidate_rank,
         "top_5_candidates": _format_top_candidates(candidate_diagnostics, 5),
         "basis": actual.get("basis", ""),
+        "candidate_count": actual.get("candidate_count", len(candidate_diagnostics)),
+        "visible_candidate_count": actual.get("visible_candidate_count", 0),
+        "candidate_recall_seconds": actual.get("candidate_recall_seconds", 0),
+        "classifier_llm_seconds": actual.get("classifier_llm_seconds", 0),
+        "total_elapsed_seconds": actual.get("total_elapsed_seconds", 0),
+        "classifier_model": actual.get("classifier_model", ""),
     }
 
 
@@ -224,8 +317,11 @@ def _build_summary(
         "review_accuracy": _mean(result_df["review_ok"]),
         "all_accuracy": _mean(result_df["all_ok"]),
         "first_llm_calls": metrics.get("match_profile_llm_calls", 0),
+        "first_llm_seconds": round(metrics.get("match_profile_llm_seconds", 0), 2),
         "search_hints_llm_calls": metrics.get("search_hints_llm_calls", 0),
+        "search_hints_llm_seconds": round(metrics.get("search_hints_llm_seconds", 0), 2),
         "classifier_llm_calls": metrics.get("classifier_llm_calls", 0),
+        "classifier_llm_seconds": round(metrics.get("classifier_llm_seconds", 0), 2),
         "elapsed_seconds": round(elapsed_seconds, 2),
     }
 
@@ -245,8 +341,11 @@ def _print_summary(summary, result_df):
     print(f"review_accuracy: {summary['review_accuracy']:.4f}")
     print(f"all_accuracy: {summary['all_accuracy']:.4f}")
     print(f"search_hints_llm_calls: {summary['search_hints_llm_calls']}")
+    print(f"search_hints_llm_seconds: {summary['search_hints_llm_seconds']}")
     print(f"first_llm_calls: {summary['first_llm_calls']}")
+    print(f"first_llm_seconds: {summary['first_llm_seconds']}")
     print(f"classifier_llm_calls: {summary['classifier_llm_calls']}")
+    print(f"classifier_llm_seconds: {summary['classifier_llm_seconds']}")
     print(f"elapsed_seconds: {summary['elapsed_seconds']}")
 
     mismatches = result_df[~result_df["all_ok"]]

@@ -1,14 +1,16 @@
 import json
 import os
 import re
+import time
 
-from llm_metrics import increment_metric
+from llm_metrics import add_metric, increment_metric
 
 
 API_KEY = os.getenv("DASHSCOPE_API_KEY")
 BASE_URL = os.getenv("OPENAI_BASE_URL", "http://mc-llm-api.dev.mchz.com.cn/v1")
 MODEL = os.getenv("SEARCH_HINTS_MODEL", os.getenv("MODEL", "qwen3.6-27b"))
 TIMEOUT_SECONDS = float(os.getenv("TIMEOUT_SECONDS", "30"))
+LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "0"))
 SEARCH_HINTS_MODES = {"off", "always", "auto"}
 _CLIENT = None
 _CLIENT_CONFIG = None
@@ -46,11 +48,16 @@ def generate_search_hints(column_info):
 
     client = _build_client()
     increment_metric("search_hints_llm_calls")
-    response = client.chat.completions.create(
-        model=MODEL,
-        messages=_build_messages(column_info),
-        temperature=0,
-    )
+    started_at = time.perf_counter()
+    try:
+        response = client.chat.completions.create(
+            model=MODEL,
+            messages=_build_messages(column_info),
+            temperature=0,
+        )
+    finally:
+        add_metric("search_hints_llm_seconds", time.perf_counter() - started_at)
+
     content = response.choices[0].message.content or ""
     parsed = _parse_json_object(content)
     if parsed is None:
@@ -87,7 +94,7 @@ def _build_client():
     if not base_url.endswith("/v1"):
         base_url = f"{base_url}/v1"
 
-    config = (API_KEY, base_url, TIMEOUT_SECONDS)
+    config = (API_KEY, base_url, TIMEOUT_SECONDS, LLM_MAX_RETRIES)
     if _CLIENT is not None and _CLIENT_CONFIG == config:
         return _CLIENT
 
@@ -95,6 +102,7 @@ def _build_client():
         api_key=API_KEY,
         base_url=base_url,
         http_client=httpx.Client(timeout=httpx.Timeout(TIMEOUT_SECONDS, connect=5)),
+        max_retries=max(0, LLM_MAX_RETRIES),
     )
     _CLIENT_CONFIG = config
     return _CLIENT

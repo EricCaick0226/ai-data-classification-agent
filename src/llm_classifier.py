@@ -1,8 +1,9 @@
 import json
 import os
 import re
+import time
 
-from llm_metrics import increment_metric
+from llm_metrics import add_metric, increment_metric
 
 
 def _env_int(name, default, minimum=None):
@@ -21,6 +22,7 @@ API_KEY = os.getenv("DASHSCOPE_API_KEY")
 BASE_URL = os.getenv("OPENAI_BASE_URL", "http://mc-llm-api.dev.mchz.com.cn/v1")
 MODEL = os.getenv("CLASSIFIER_MODEL", os.getenv("MODEL", "qwen3.6-27b"))
 TIMEOUT_SECONDS = float(os.getenv("TIMEOUT_SECONDS", "30"))
+LLM_MAX_RETRIES = _env_int("LLM_MAX_RETRIES", 0, minimum=0)
 CLASSIFIER_CANDIDATE_LIMIT = _env_int("CLASSIFIER_CANDIDATE_LIMIT", 10, minimum=1)
 _CLIENT = None
 _CLIENT_CONFIG = None
@@ -35,6 +37,9 @@ def classify_column_with_llm(column_info, candidate_rules):
         return {
             "status": "error",
             "error": "DASHSCOPE_API_KEY is not set.",
+            "model": MODEL,
+            "llm_elapsed_seconds": 0.0,
+            "visible_candidate_count": 0,
         }
 
     visible_candidate_rules = select_visible_candidate_rules(candidate_rules)
@@ -42,10 +47,14 @@ def classify_column_with_llm(column_info, candidate_rules):
         return {
             "status": "error",
             "error": "No candidate rules were recalled for this column.",
+            "model": MODEL,
+            "llm_elapsed_seconds": 0.0,
+            "visible_candidate_count": 0,
         }
 
     client = _build_client()
     messages = _build_messages(column_info, visible_candidate_rules)
+    started_at = time.perf_counter()
 
     try:
         increment_metric("classifier_llm_calls")
@@ -55,11 +64,18 @@ def classify_column_with_llm(column_info, candidate_rules):
             temperature=0,
         )
     except Exception as exc:
+        elapsed_seconds = time.perf_counter() - started_at
+        add_metric("classifier_llm_seconds", elapsed_seconds)
         return {
             "status": "error",
             "error": f"LLM request failed: {exc}",
+            "model": MODEL,
+            "llm_elapsed_seconds": elapsed_seconds,
+            "visible_candidate_count": len(visible_candidate_rules),
         }
 
+    elapsed_seconds = time.perf_counter() - started_at
+    add_metric("classifier_llm_seconds", elapsed_seconds)
     content = response.choices[0].message.content or ""
     parsed = _parse_json_object(content)
     if parsed is None:
@@ -67,10 +83,16 @@ def classify_column_with_llm(column_info, candidate_rules):
             "status": "error",
             "error": "LLM response is not valid JSON.",
             "raw_response": content,
+            "model": MODEL,
+            "llm_elapsed_seconds": elapsed_seconds,
+            "visible_candidate_count": len(visible_candidate_rules),
         }
 
     parsed["status"] = "success"
     parsed["raw_response"] = content
+    parsed["model"] = MODEL
+    parsed["llm_elapsed_seconds"] = elapsed_seconds
+    parsed["visible_candidate_count"] = len(visible_candidate_rules)
     return parsed
 
 
@@ -90,7 +112,7 @@ def _build_client():
     if not base_url.endswith("/v1"):
         base_url = f"{base_url}/v1"
 
-    config = (API_KEY, base_url, TIMEOUT_SECONDS)
+    config = (API_KEY, base_url, TIMEOUT_SECONDS, LLM_MAX_RETRIES)
     if _CLIENT is not None and _CLIENT_CONFIG == config:
         return _CLIENT
 
@@ -98,6 +120,7 @@ def _build_client():
         api_key=API_KEY,
         base_url=base_url,
         http_client=httpx.Client(timeout=httpx.Timeout(TIMEOUT_SECONDS, connect=5)),
+        max_retries=LLM_MAX_RETRIES,
     )
     _CLIENT_CONFIG = config
     return _CLIENT
@@ -144,6 +167,7 @@ def _build_messages(column_info, candidate_rules):
         "如果 table_name 指向一个业务表，而 column_name 只是 status、amount、result 等属性，"
         "不要因为字段值类型选择另一个更宽或更窄的业务流程。"
         "如果候选都缺乏足够依据，返回 review_required=true。"
+        "basis 不超过 40 个汉字，只说明最关键依据。"
         "只返回一个 JSON 对象，不要输出 Markdown 或解释性前后缀。"
     )
 
@@ -153,7 +177,7 @@ def _build_messages(column_info, candidate_rules):
         "required_output_schema": {
             "classification_path": "必须来自 candidate_rules",
             "security_level": "优先使用候选规则 recommended_level",
-            "basis": "简短说明匹配依据",
+            "basis": "不超过 40 个汉字的匹配依据",
             "confidence": "0 到 1 的数字",
             "review_required": "布尔值",
             "field_role": "table_attribute/content_detail/process_status/interface_response/transaction_value/identifier_code 之一",

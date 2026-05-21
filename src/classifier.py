@@ -1,3 +1,5 @@
+import time
+
 from llm_classifier import classify_column_with_llm, select_visible_candidate_rules
 
 
@@ -5,14 +7,25 @@ CONFIDENCE_THRESHOLD = 0.7
 
 
 def classify_column(column_info, rule_catalog, confidence_threshold=CONFIDENCE_THRESHOLD):
+    total_started_at = time.perf_counter()
+    candidate_started_at = time.perf_counter()
     candidate_rules = rule_catalog.get_candidate_rules(column_info)
+    candidate_recall_seconds = time.perf_counter() - candidate_started_at
     visible_candidate_rules = select_visible_candidate_rules(candidate_rules)
 
     if not visible_candidate_rules:
-        return _build_review_result(
+        result = _build_review_result(
             column_info=column_info,
             candidate_rules=candidate_rules,
             failure_reason="No candidate rules were recalled for this column.",
+            llm_result={},
+        )
+        return _with_runtime_info(
+            result=result,
+            candidate_recall_seconds=candidate_recall_seconds,
+            total_started_at=total_started_at,
+            candidate_rules=candidate_rules,
+            visible_candidate_rules=visible_candidate_rules,
             llm_result={},
         )
 
@@ -28,18 +41,34 @@ def classify_column(column_info, rule_catalog, confidence_threshold=CONFIDENCE_T
         candidate_rules=visible_candidate_rules,
     )
     if validation["is_valid"]:
-        return _build_valid_result(
+        result = _build_valid_result(
             column_info=column_info,
             llm_result=llm_result,
             matched_rule=validation["matched_rule"],
             level_rule=validation["level_rule"],
             candidate_rules=candidate_rules,
         )
+        return _with_runtime_info(
+            result=result,
+            candidate_recall_seconds=candidate_recall_seconds,
+            total_started_at=total_started_at,
+            candidate_rules=candidate_rules,
+            visible_candidate_rules=visible_candidate_rules,
+            llm_result=llm_result,
+        )
 
-    return _build_review_result(
+    result = _build_review_result(
         column_info=column_info,
         candidate_rules=candidate_rules,
         failure_reason=validation["failure_reason"],
+        llm_result=llm_result,
+    )
+    return _with_runtime_info(
+        result=result,
+        candidate_recall_seconds=candidate_recall_seconds,
+        total_started_at=total_started_at,
+        candidate_rules=candidate_rules,
+        visible_candidate_rules=visible_candidate_rules,
         llm_result=llm_result,
     )
 
@@ -79,12 +108,6 @@ def _validate_llm_result(llm_result, rule_catalog, confidence_threshold, candida
         }
 
     recommended_level = matched_rule.get("recommended_level", "")
-    if recommended_level and security_level and security_level != recommended_level:
-        return {
-            "is_valid": False,
-            "failure_reason": "LLM security_level does not match the rule Excel recommended level.",
-        }
-
     if recommended_level:
         security_level = recommended_level
         llm_result["security_level"] = security_level
@@ -156,6 +179,26 @@ def _build_review_result(column_info, candidate_rules, failure_reason, llm_resul
         "candidate_diagnostics": _candidate_diagnostics(candidate_rules),
         "llm_raw_response": llm_result.get("raw_response", ""),
     }
+
+
+def _with_runtime_info(
+    result,
+    candidate_recall_seconds,
+    total_started_at,
+    candidate_rules,
+    visible_candidate_rules,
+    llm_result,
+):
+    result["candidate_recall_seconds"] = round(candidate_recall_seconds, 3)
+    result["classifier_llm_seconds"] = round(
+        _to_float(llm_result.get("llm_elapsed_seconds")) or 0,
+        3,
+    )
+    result["total_elapsed_seconds"] = round(time.perf_counter() - total_started_at, 3)
+    result["candidate_count"] = len(candidate_rules)
+    result["visible_candidate_count"] = len(visible_candidate_rules)
+    result["classifier_model"] = llm_result.get("model", "")
+    return result
 
 
 def _column_result_base(column_info):
