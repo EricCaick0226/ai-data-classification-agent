@@ -98,12 +98,6 @@ def run_agent(
         f"{len(rule_catalog.classification_rules)} classification rules and "
         f"{len(rule_catalog.level_rules)} level rules."
     )
-    if rule_catalog.match_profile_status:
-        print(
-            "[Executor] LLM match profile: "
-            f"{rule_catalog.match_profile_status['source']}, "
-            f"updated_rules={rule_catalog.match_profile_status['updated_rules']}."
-        )
 
     search_hints_status = rule_catalog.prepare_search_hints(
         column_infos,
@@ -231,9 +225,9 @@ def _classification_error_result(column_info, failure_reason):
 
 def _search_hints_batch_size():
     try:
-        return max(1, int(os.getenv("SEARCH_HINTS_BATCH_SIZE", "5")))
+        return max(1, int(os.getenv("SEARCH_HINTS_BATCH_SIZE", "3")))
     except ValueError:
-        return 5
+        return 3
 
 
 def _classifier_workers():

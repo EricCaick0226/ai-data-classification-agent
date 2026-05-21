@@ -89,8 +89,11 @@ GENERIC_ATTRIBUTE_LABELS = {
 }
 
 
-def generate_search_hints(column_info):
-    batch_result = generate_search_hints_batch([column_info])
+def generate_search_hints(column_info, rule_keywords=None):
+    batch_result = generate_search_hints_batch(
+        [column_info],
+        rule_keywords=rule_keywords,
+    )
     return batch_result.get("0", [])
 
 
@@ -139,7 +142,11 @@ def generate_search_hints_batch(column_infos, rule_keywords=None):
         )
         return cleaned
 
-    cleaned = _clean_batch_hints(parsed, column_infos)
+    cleaned = _clean_batch_hints(
+        parsed,
+        column_infos,
+        rule_keywords=rule_keywords,
+    )
     _print_debug_raw_response(
         column_infos=column_infos,
         raw_response=content,
@@ -278,15 +285,17 @@ def _build_client():
 
 
 def _build_batch_messages(column_infos, rule_keywords=None):
-    rule_keywords = list(rule_keywords or [])
+    rule_keyword_bank = _normalize_rule_keyword_bank(rule_keywords)
     system_prompt = (
         "你负责为多个数据库字段批量生成用于标准分类规则召回的检索提示词。"
         "输入只有字段元数据和规则关键词银行，不包含候选分类。"
         "你的任务不是分类，也不是判断安全等级，不能输出分类路径。"
         "table_name 和 column_name 可能是混乱缩写；只有可读、具体时才作为辅助上下文。"
-        "请优先从 rule_keyword_bank 中选择或组合可能出现在规则 Excel 分类说明中的检索短语，"
+        "请优先从 rule_keyword_bank.description_terms 中选择可能出现在规则 Excel 分类说明中的检索短语，"
         "而不是改写字段名。"
-        "短语应优先表达业务对象、用途、场景、风险因素、数据内容或少量业务域词。"
+        "leaf_terms 只在字段对象能直接支持该叶子分类时少量使用。"
+        "不要输出高层业务域、机构域、路径层级词，除非字段本身明确表达该域。"
+        "短语应优先表达业务对象、用途、场景、风险因素或数据内容。"
         "如果字段只是时间、状态、类型、原因、备注等通用属性，且上下文不能支持具体分类说明词，返回空列表。"
         "但如果通用属性前面有可读、具体的业务对象词，不要只按通用属性理解；"
         "应围绕该对象从 rule_keyword_bank 选择最接近的规则关键词。"
@@ -312,7 +321,10 @@ def _build_batch_messages(column_infos, rule_keywords=None):
     ]
     user_prompt = {
         "columns": columns,
-        "rule_keyword_bank": rule_keywords,
+        "rule_keyword_bank": {
+            "description_terms": rule_keyword_bank["description_terms"][:120],
+            "leaf_terms": rule_keyword_bank["leaf_terms"][:40],
+        },
         "required_output_schema": {
             "items": [
                 {
@@ -334,8 +346,9 @@ def _build_batch_messages(column_infos, rule_keywords=None):
     ]
 
 
-def _clean_batch_hints(parsed, column_infos):
+def _clean_batch_hints(parsed, column_infos, rule_keywords=None):
     expected_count = len(column_infos)
+    rule_keyword_bank = _normalize_rule_keyword_bank(rule_keywords)
     results = {str(index): [] for index in range(expected_count)}
     items = parsed.get("items", [])
     if not isinstance(items, list):
@@ -349,7 +362,12 @@ def _clean_batch_hints(parsed, column_infos):
         if field_id not in results:
             continue
 
-        hints = _clean_hint_list(item.get("search_hints", []), 4)
+        hints = _clean_hint_list(
+            item.get("search_hints", []),
+            4,
+            column_info=column_infos[int(field_id)],
+            rule_keyword_bank=rule_keyword_bank,
+        )
         if _is_attribute_only_field(column_infos[int(field_id)]):
             hints = []
 
@@ -358,15 +376,22 @@ def _clean_batch_hints(parsed, column_infos):
     return results
 
 
-def _clean_hint_list(values, limit):
+def _clean_hint_list(values, limit, column_info=None, rule_keyword_bank=None):
     if not isinstance(values, list):
         return []
 
+    rule_keyword_bank = _normalize_rule_keyword_bank(rule_keyword_bank)
     hints = []
     seen = set()
     for value in values:
         normalized_value = _normalize_for_match(value)
         if not _is_useful_hint(normalized_value):
+            continue
+        if not _is_allowed_bank_hint(
+            normalized_value,
+            column_info=column_info,
+            rule_keyword_bank=rule_keyword_bank,
+        ):
             continue
         if normalized_value in seen:
             continue
@@ -390,6 +415,123 @@ def _is_useful_hint(value):
         return len(value) >= 3 and value not in GENERIC_HINT_TERMS
 
     return len(value) >= 2
+
+
+def _normalize_rule_keyword_bank(rule_keywords):
+    if isinstance(rule_keywords, dict):
+        description_terms = rule_keywords.get("description_terms", [])
+        leaf_terms = rule_keywords.get("leaf_terms", [])
+        branch_terms = rule_keywords.get("branch_terms", [])
+        terms = rule_keywords.get("terms", [])
+    else:
+        description_terms = rule_keywords or []
+        leaf_terms = []
+        branch_terms = []
+        terms = rule_keywords or []
+
+    description_terms = _unique_normalized_terms(description_terms)
+    leaf_terms = _unique_normalized_terms(leaf_terms)
+    branch_terms = _unique_normalized_terms(branch_terms)
+    terms = _unique_normalized_terms(terms) or _unique_normalized_terms(
+        description_terms + leaf_terms
+    )
+    return {
+        "description_terms": description_terms,
+        "leaf_terms": leaf_terms,
+        "branch_terms": branch_terms,
+        "terms": terms,
+        "description_term_set": set(description_terms),
+        "leaf_term_set": set(leaf_terms),
+        "branch_term_set": set(branch_terms),
+        "term_set": set(terms),
+    }
+
+
+def _unique_normalized_terms(values):
+    terms = []
+    seen = set()
+    for value in values or []:
+        normalized_value = _normalize_for_match(value)
+        if not normalized_value or normalized_value in seen:
+            continue
+
+        seen.add(normalized_value)
+        terms.append(normalized_value)
+    return terms
+
+
+def _is_allowed_bank_hint(value, column_info, rule_keyword_bank):
+    if _is_broad_hint_without_source_support(value, column_info):
+        return False
+
+    if not rule_keyword_bank["term_set"]:
+        return True
+
+    if (
+        value in rule_keyword_bank["branch_term_set"]
+        and not _hint_has_source_overlap(value, column_info)
+    ):
+        return False
+
+    if value in rule_keyword_bank["description_term_set"]:
+        return True
+
+    if value in rule_keyword_bank["leaf_term_set"]:
+        return _hint_has_source_overlap(value, column_info)
+
+    return False
+
+
+def _is_broad_hint_without_source_support(value, column_info):
+    if _hint_has_source_overlap(value, column_info):
+        return False
+
+    if value in {
+        "基础信息",
+        "基本信息",
+    }:
+        return True
+
+    return value.endswith(
+        (
+            "信息",
+            "管理",
+            "服务",
+            "业务",
+            "资源",
+            "保障",
+            "登记",
+        )
+    )
+
+
+def _hint_has_source_overlap(value, column_info):
+    if not column_info:
+        return False
+
+    source_values = [
+        str(column_info.get(key, ""))
+        for key in (
+            "column_description",
+            "business_term",
+            "业务术语",
+            "字段注释",
+            "remarks",
+            "table_description",
+            "表注释",
+        )
+    ]
+    source_text = _normalize_for_match(" ".join(source_values))
+    if not source_text:
+        return False
+
+    if value in source_text or source_text in value:
+        return True
+
+    return any(
+        len(chunk) >= 3 and chunk in source_text
+        for chunk in re.findall(r"[\u4e00-\u9fff]+|[a-zA-Z0-9_]+", value)
+    )
 
 
 def _is_attribute_only_field(column_info):

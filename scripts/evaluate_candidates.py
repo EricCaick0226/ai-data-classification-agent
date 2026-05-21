@@ -27,9 +27,8 @@ SEARCH_HINTS_MODES = {"off", "always", "auto"}
 
 def main():
     args = parse_args()
-    os.environ["LLM_MATCH_PROFILE_MODE"] = "off"
     os.environ["LLM_SEARCH_HINTS_MODE"] = args.search_hints_mode
-    if args.show_search_hints or args.show_search_hints_raw:
+    if args.show_search_hints_raw:
         os.environ["SEARCH_HINTS_DEBUG_RAW"] = "1"
     sys.path.insert(0, str(SRC_DIR))
 
@@ -38,8 +37,11 @@ def main():
         WIDE_MIN_CANDIDATE_SCORE,
         _build_column_search_text,
         _column_search_hints_key,
+        _partial_chinese_overlap_score,
         _score_rules,
-        _should_generate_search_hints,
+        _search_hint_weight,
+        _should_prepare_search_hints,
+        _term_match_weight,
         load_rule_catalog,
     )
 
@@ -71,7 +73,7 @@ def main():
                 "build_column_search_text": _build_column_search_text,
                 "column_search_hints_key": _column_search_hints_key,
                 "score_rules": _score_rules,
-                "should_generate_search_hints": _should_generate_search_hints,
+                "should_prepare_search_hints": _should_prepare_search_hints,
                 "wide_min_candidate_score": WIDE_MIN_CANDIDATE_SCORE,
             },
         )
@@ -94,6 +96,24 @@ def main():
         metrics=get_metrics(),
     )
     _print_summary(summary, result_df)
+    if args.show_miss_diagnostics:
+        _print_miss_diagnostics(
+            result_df=result_df,
+            eval_rows=eval_rows,
+            column_infos=column_infos,
+            rule_catalog=rule_catalog,
+            candidate_limit=args.candidate_limit,
+            diagnostic_top=args.diagnostic_top,
+            helpers={
+                "build_column_search_text": _build_column_search_text,
+                "column_search_hints_key": _column_search_hints_key,
+                "partial_chinese_overlap_score": _partial_chinese_overlap_score,
+                "score_rules": _score_rules,
+                "search_hint_weight": _search_hint_weight,
+                "should_prepare_search_hints": _should_prepare_search_hints,
+                "term_match_weight": _term_match_weight,
+            },
+        )
 
     if args.output:
         output_path = Path(args.output)
@@ -131,8 +151,8 @@ def parse_args():
     parser.add_argument(
         "--search-hints-batch-size",
         type=int,
-        default=_env_int("SEARCH_HINTS_BATCH_SIZE", 5),
-        help="How many weak-recall columns to send in one search-hints request.",
+        default=_env_int("SEARCH_HINTS_BATCH_SIZE", 3),
+        help="How many search-hint columns to send in one request.",
     )
     parser.add_argument(
         "--limit",
@@ -165,6 +185,20 @@ def parse_args():
         help=(
             "Print raw search-hints LLM responses, parsed JSON, and cleaned hints."
         ),
+    )
+    parser.add_argument(
+        "--show-miss-diagnostics",
+        action="store_true",
+        help=(
+            "Print score-source diagnostics for candidate misses, including matched "
+            "terms and source metadata weights."
+        ),
+    )
+    parser.add_argument(
+        "--diagnostic-top",
+        type=int,
+        default=5,
+        help="How many top candidates to show per miss when diagnostics are enabled.",
     )
     return parser.parse_args()
 
@@ -311,7 +345,7 @@ def _print_search_hints_status(status, elapsed_seconds):
         return
 
     print(
-        "[SearchHints] mode={mode} weak_columns={candidate_columns} "
+        "[SearchHints] mode={mode} hint_columns={candidate_columns} "
         "batch_size={batch_size} batch_calls={batch_calls} "
         "elapsed={elapsed:.2f}s".format(elapsed=elapsed_seconds, **status),
         flush=True,
@@ -328,7 +362,7 @@ def _print_search_hints_details(
     build_column_search_text = helpers["build_column_search_text"]
     column_search_hints_key = helpers["column_search_hints_key"]
     score_rules = helpers["score_rules"]
-    should_generate_search_hints = helpers["should_generate_search_hints"]
+    should_prepare_search_hints = helpers["should_prepare_search_hints"]
     wide_min_candidate_score = helpers["wide_min_candidate_score"]
 
     details = []
@@ -338,7 +372,7 @@ def _print_search_hints_details(
     ):
         source_text = build_column_search_text(column_info)
         scored_rules = score_rules(source_text, rule_catalog.classification_rules)
-        if not should_generate_search_hints(column_info, scored_rules):
+        if not should_prepare_search_hints(column_info, scored_rules):
             continue
 
         positive_candidates = [
@@ -425,6 +459,253 @@ def _print_search_hints_details(
                 else "<empty>"
             )
         )
+
+
+def _print_miss_diagnostics(
+    result_df,
+    eval_rows,
+    column_infos,
+    rule_catalog,
+    candidate_limit,
+    diagnostic_top,
+    helpers,
+):
+    misses = result_df[
+        result_df["expected_classification_path"].astype(bool)
+        & (result_df["candidate_rank"] == 0)
+    ]
+    if misses.empty:
+        print("\nMiss Diagnostics: 0")
+        return
+
+    build_column_search_text = helpers["build_column_search_text"]
+    column_search_hints_key = helpers["column_search_hints_key"]
+    partial_chinese_overlap_score = helpers["partial_chinese_overlap_score"]
+    search_hint_weight = helpers["search_hint_weight"]
+    should_prepare_search_hints = helpers["should_prepare_search_hints"]
+    score_rules = helpers["score_rules"]
+    term_match_weight = helpers["term_match_weight"]
+
+    diagnostic_top = max(1, diagnostic_top)
+    print(f"\nMiss Diagnostics: {len(misses)}")
+    for result_index, miss in misses.iterrows():
+        position = int(result_index) + 1
+        _, row = eval_rows[int(result_index)]
+        column_info = column_infos[int(result_index)]
+        expected_path = _clean_value(row["expected_classification_path"])
+
+        base_source = build_column_search_text(column_info)
+        base_scores = score_rules(base_source, rule_catalog.classification_rules)
+        hints = []
+        source_text = base_source
+        if should_prepare_search_hints(column_info, base_scores):
+            hints_key = column_search_hints_key(column_info)
+            hints = rule_catalog.search_hints_by_key.get(hints_key, [])
+            if hints:
+                source_text = build_column_search_text(
+                    column_info,
+                    extra_values=hints,
+                    extra_weight=search_hint_weight(column_info, base_scores),
+                )
+
+        candidates = rule_catalog.get_candidate_rules(
+            column_info,
+            limit=candidate_limit,
+        )
+        expected_rule = rule_catalog.get_rule_by_path(expected_path)
+
+        print(
+            "\n- #{position} {table}.{column}: {description}".format(
+                position=position,
+                table=column_info.get("table_name", ""),
+                column=column_info.get("column_name", ""),
+                description=column_info.get("column_description", ""),
+            )
+        )
+        print(f"  expected: {expected_path}")
+        print(
+            "  hints_used: "
+            + (" | ".join(hints) if hints else "<empty>")
+        )
+        print("  source_entries:")
+        for entry in source_text.get("entries", []):
+            print(
+                "    - {key} weight={weight}: {raw}".format(
+                    key=entry.get("key", ""),
+                    weight=entry.get("weight", 0),
+                    raw=entry.get("raw", ""),
+                )
+            )
+
+        if expected_rule:
+            expected_score = _score_single_rule(
+                source_text=source_text,
+                rule=expected_rule,
+                term_match_weight=term_match_weight,
+                partial_chinese_overlap_score=partial_chinese_overlap_score,
+            )
+            expected_bonus = _partial_overlap_bonus(
+                source_text=source_text,
+                rule=expected_rule,
+                term_match_weight=term_match_weight,
+                partial_chinese_overlap_score=partial_chinese_overlap_score,
+            )
+            expected_terms = _matched_term_details(
+                source_text=source_text,
+                rule=expected_rule,
+                term_match_weight=term_match_weight,
+                limit=8,
+            )
+            expected_rank = _scored_rule_rank(
+                expected_path,
+                score_rules(source_text, rule_catalog.classification_rules),
+            )
+            print(
+                "  expected_score: {score:.2f}; raw_rank={rank}; "
+                "partial_bonus={bonus:.2f}; matched_terms: {terms}".format(
+                    score=expected_score,
+                    rank=expected_rank or 0,
+                    bonus=expected_bonus,
+                    terms=_format_term_details(expected_terms),
+                )
+            )
+        else:
+            print("  expected_score: <expected path not found in rules>")
+
+        print(f"  top{min(diagnostic_top, len(candidates))}_candidates:")
+        for candidate in candidates[:diagnostic_top]:
+            candidate_bonus = _partial_overlap_bonus(
+                source_text=source_text,
+                rule=candidate,
+                term_match_weight=term_match_weight,
+                partial_chinese_overlap_score=partial_chinese_overlap_score,
+            )
+            details = _matched_term_details(
+                source_text=source_text,
+                rule=candidate,
+                term_match_weight=term_match_weight,
+                limit=8,
+            )
+            print(
+                "    {rank}. score={score} {path}".format(
+                    rank=candidate.get("candidate_rank", ""),
+                    score=candidate.get("program_match_score", ""),
+                    path=candidate.get("classification_path", ""),
+                )
+            )
+            print(
+                "       partial_bonus={bonus:.2f}; matched_terms: {terms}".format(
+                    bonus=candidate_bonus,
+                    terms=_format_term_details(details),
+                )
+            )
+
+
+def _score_single_rule(source_text, rule, term_match_weight, partial_chinese_overlap_score):
+    score = 0
+    directly_matched_terms = set()
+
+    for term in rule.get("negative_terms", []):
+        match_weight = term_match_weight(term, source_text)
+        if match_weight:
+            score -= 4 * match_weight
+
+    for term in rule.get("match_terms", []):
+        value = term["value"]
+        match_weight = term_match_weight(value, source_text)
+        if not match_weight:
+            continue
+
+        score += term["score"] * match_weight
+        directly_matched_terms.add(value)
+
+    score += partial_chinese_overlap_score(
+        source_text=source_text,
+        rule=rule,
+        directly_matched_terms=directly_matched_terms,
+    )
+    return score
+
+
+def _partial_overlap_bonus(
+    source_text,
+    rule,
+    term_match_weight,
+    partial_chinese_overlap_score,
+):
+    directly_matched_terms = {
+        term["value"] for term in rule.get("match_terms", [])
+        if term_match_weight(term["value"], source_text)
+    }
+    return partial_chinese_overlap_score(
+        source_text=source_text,
+        rule=rule,
+        directly_matched_terms=directly_matched_terms,
+    )
+
+
+def _scored_rule_rank(expected_path, scored_rules):
+    if not expected_path:
+        return 0
+
+    for rank, (_, rule) in enumerate(scored_rules, start=1):
+        if rule.get("classification_path") == expected_path:
+            return rank
+
+    return 0
+
+
+def _matched_term_details(source_text, rule, term_match_weight, limit):
+    details = []
+    for term in rule.get("match_terms", []):
+        value = term["value"]
+        match_weight = term_match_weight(value, source_text)
+        if not match_weight:
+            continue
+
+        matched_sources = [
+            entry.get("key", "")
+            for entry in source_text.get("entries", [])
+            if value in entry.get("text", "")
+        ]
+        details.append(
+            {
+                "value": value,
+                "term_score": term["score"],
+                "match_weight": match_weight,
+                "contribution": term["score"] * match_weight,
+                "sources": matched_sources,
+            }
+        )
+
+    details.sort(
+        key=lambda item: (
+            item["contribution"],
+            item["term_score"],
+            len(item["value"]),
+            item["value"],
+        ),
+        reverse=True,
+    )
+    return details[:limit]
+
+
+def _format_term_details(details):
+    if not details:
+        return "<none>"
+
+    formatted = []
+    for detail in details:
+        formatted.append(
+            "{value}={term_score}x{match_weight:.2f}->{contribution:.2f}@{sources}".format(
+                value=detail["value"],
+                term_score=detail["term_score"],
+                match_weight=detail["match_weight"],
+                contribution=detail["contribution"],
+                sources="+".join(detail["sources"]) if detail["sources"] else "?",
+            )
+        )
+    return " | ".join(formatted)
 
 
 def _candidate_rank(expected_path, candidate_paths):

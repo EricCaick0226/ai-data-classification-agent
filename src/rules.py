@@ -30,14 +30,13 @@ MIN_CANDIDATE_SCORE = 2
 WIDE_MIN_CANDIDATE_SCORE = 1
 DEFAULT_CANDIDATE_LIMIT = 20
 WIDE_CANDIDATE_LIMIT = 40
-CLEAR_SCORE_GAP = 5
-CLOSE_SCORE_GAP = 4
-CLEAR_DIRECT_MATCH_LENGTH = 3
-CLEAR_STRONG_DIRECT_MATCH_LENGTH = 5
-MATCH_PROFILE_MODES = {"off", "always", "auto"}
 SEARCH_HINTS_MODES = {"off", "always", "auto"}
 LOW_RECALL_TOP_SCORE = 3
 LOW_RECALL_CANDIDATE_COUNT = 3
+SEARCH_HINT_LOW_RECALL_WEIGHT = 1.4
+SAME_PARENT_MAX_SIBLINGS = 6
+SAME_PARENT_SIBLING_SCORE_OFFSET = 0.02
+SAME_LEAF_SIBLING_SCORE_OFFSET = 0.01
 AMBIGUOUS_FIELD_TOKENS = {
     "amount",
     "result",
@@ -59,7 +58,22 @@ AMBIGUOUS_FIELD_TOKENS = {
     "内容",
 }
 LOW_INFORMATION_FIELD_TOKENS = AMBIGUOUS_FIELD_TOKENS | {
+    "date",
+    "time",
+    "number",
+    "reason",
+    "flag",
+    "remark",
+    "remarks",
     "name",
+    "日期",
+    "时间",
+    "号码",
+    "原因",
+    "标志",
+    "标识",
+    "备注",
+    "说明",
     "姓名",
 }
 GENERIC_TABLE_TOKENS = {
@@ -138,16 +152,15 @@ TYPE_METADATA_KEYS = {
 class RuleCatalog:
     classification_rules: list[dict]
     level_rules: dict[str, dict]
-    match_profile_status: dict | None = None
     search_hints_by_key: dict[str, list[str]] = field(default_factory=dict)
 
-    def prepare_search_hints(self, column_infos, batch_size=5):
+    def prepare_search_hints(self, column_infos, batch_size=3):
         mode = _search_hints_mode()
         status = {
             "enabled": mode != "off",
             "mode": mode,
             "candidate_columns": 0,
-            "batch_size": _positive_int(batch_size, 5),
+            "batch_size": _positive_int(batch_size, 3),
             "batch_calls": 0,
         }
         if mode == "off":
@@ -155,19 +168,13 @@ class RuleCatalog:
 
         pending = []
         for column_info in column_infos:
-            if (
-                _is_low_semantic_technical_field(column_info)
-                or _is_low_information_generic_field(column_info)
-            ):
-                continue
-
             key = _column_search_hints_key(column_info)
             if key in self.search_hints_by_key:
                 continue
 
             source_text = _build_column_search_text(column_info)
             scored_rules = _score_rules(source_text, self.classification_rules)
-            if not _should_generate_search_hints(column_info, scored_rules):
+            if not _should_prepare_search_hints(column_info, scored_rules):
                 self.search_hints_by_key[key] = []
                 continue
 
@@ -204,25 +211,33 @@ class RuleCatalog:
     def get_candidate_rules(self, column_info, limit=DEFAULT_CANDIDATE_LIMIT):
         if (
             _is_low_semantic_technical_field(column_info)
+            or _is_attribute_only_semantic_field(column_info)
             or _is_low_information_generic_field(column_info)
         ):
             return []
 
         source_text = _build_column_search_text(column_info)
         scored_rules = _score_rules(source_text, self.classification_rules)
-        if _should_generate_search_hints(
+        should_generate_hints = _should_generate_search_hints(
             column_info=column_info,
             scored_candidates=scored_rules,
-        ):
+        )
+        if should_generate_hints:
             key = _column_search_hints_key(column_info)
             if key in self.search_hints_by_key:
                 search_hints = self.search_hints_by_key[key]
             else:
-                search_hints = _generate_search_hints(column_info)
+                search_hints = _generate_search_hints(
+                    column_info,
+                    rule_keywords=_build_search_hint_keyword_bank(
+                        self.classification_rules
+                    ),
+                )
             if search_hints:
                 source_text = _build_column_search_text(
                     column_info,
                     extra_values=search_hints,
+                    extra_weight=_search_hint_weight(column_info, scored_rules),
                 )
                 scored_rules = _score_rules(source_text, self.classification_rules)
 
@@ -238,16 +253,12 @@ class RuleCatalog:
         if not wide_candidates:
             return []
 
-        if _should_enrich_with_llm_profile(
-            column_info=column_info,
-            source_text=source_text,
-            scored_candidates=wide_scored_candidates,
-            limit=limit,
-        ):
-            _enrich_candidate_rules(column_info, wide_candidates)
-
         rescored_candidates = _score_rules(source_text, wide_candidates)
         rescored_candidates = _expand_same_leaf_scored_candidates(
+            scored_candidates=rescored_candidates,
+            all_rules=self.classification_rules,
+        )
+        rescored_candidates = _expand_same_parent_scored_candidates(
             scored_candidates=rescored_candidates,
             all_rules=self.classification_rules,
         )
@@ -279,7 +290,6 @@ def load_rule_catalog(excel_path):
     )
 
     classification_rules = _build_classification_rules(classification_df)
-    match_profile_status = _match_profile_status()
     level_rules = _build_level_rules(level_df)
 
     if not classification_rules:
@@ -291,7 +301,6 @@ def load_rule_catalog(excel_path):
     return RuleCatalog(
         classification_rules=classification_rules,
         level_rules=level_rules,
-        match_profile_status=match_profile_status,
     )
 
 
@@ -489,59 +498,6 @@ def _partial_chinese_overlap_score(source_text, rule, directly_matched_terms):
     return best_bonus
 
 
-def _should_enrich_with_llm_profile(
-    column_info,
-    source_text,
-    scored_candidates,
-    limit,
-):
-    mode = _match_profile_mode()
-    if mode == "off":
-        return False
-
-    if mode == "always":
-        return bool(scored_candidates)
-
-    if not scored_candidates:
-        return False
-
-    top_score, top_rule = scored_candidates[0]
-    second_score = scored_candidates[1][0] if len(scored_candidates) > 1 else 0
-    direct_match_length = _direct_literal_match_length(column_info, top_rule)
-    is_ambiguous_column = _is_ambiguous_column(column_info)
-
-    if len(scored_candidates) > 1 and top_score == second_score:
-        return True
-
-    narrow_candidates = [
-        (score, rule) for score, rule in scored_candidates
-        if score >= MIN_CANDIDATE_SCORE
-    ][:limit]
-    if len(narrow_candidates) <= 2:
-        return False
-
-    if is_ambiguous_column and second_score >= top_score - CLOSE_SCORE_GAP:
-        return True
-
-    if (
-        direct_match_length >= CLEAR_DIRECT_MATCH_LENGTH
-        and (
-            not is_ambiguous_column
-            or direct_match_length >= CLEAR_STRONG_DIRECT_MATCH_LENGTH
-        )
-    ):
-        return False
-
-    if (
-        top_score >= second_score + CLEAR_SCORE_GAP
-        and _has_high_quality_term_match(source_text, top_rule)
-        and not is_ambiguous_column
-    ):
-        return False
-
-    return True
-
-
 def _with_candidate_score(rule, score, rank):
     rule["program_match_score"] = round(score, 2)
     rule["candidate_rank"] = rank
@@ -593,8 +549,47 @@ def _expand_same_leaf_scored_candidates(scored_candidates, all_rules):
         if len(sibling_rules) <= 1:
             continue
 
-        sibling_score = score - 0.01
+        sibling_score = score - SAME_LEAF_SIBLING_SCORE_OFFSET
         for sibling_rule in sibling_rules[:5]:
+            sibling_path = sibling_rule["classification_path"]
+            if sibling_path in included_paths:
+                continue
+
+            expanded_candidates.append((sibling_score, _copy_candidate_rule(sibling_rule)))
+            included_paths.add(sibling_path)
+
+    return expanded_candidates
+
+
+def _expand_same_parent_scored_candidates(scored_candidates, all_rules):
+    parent_to_rules = {}
+    for rule in all_rules:
+        parent = _classification_parent(rule)
+        if not parent:
+            continue
+
+        parent_to_rules.setdefault(parent, []).append(rule)
+
+    if not parent_to_rules:
+        return scored_candidates
+
+    expanded_candidates = []
+    included_paths = set()
+    for score, rule in scored_candidates:
+        path = rule["classification_path"]
+        if path in included_paths:
+            continue
+
+        expanded_candidates.append((score, rule))
+        included_paths.add(path)
+
+        parent = _classification_parent(rule)
+        sibling_rules = parent_to_rules.get(parent, [])
+        if not _is_expandable_parent(parent, sibling_rules):
+            continue
+
+        sibling_score = score - SAME_PARENT_SIBLING_SCORE_OFFSET
+        for sibling_rule in sibling_rules:
             sibling_path = sibling_rule["classification_path"]
             if sibling_path in included_paths:
                 continue
@@ -617,6 +612,19 @@ def _classification_leaf(rule):
     return path.split("/")[-1].strip()
 
 
+def _classification_parent(rule):
+    parts = rule.get("classification_parts", [])
+    if parts:
+        return tuple(part for part in parts[:-1] if part)
+
+    path = str(rule.get("classification_path", ""))
+    if not path:
+        return ()
+
+    parts = [part.strip() for part in path.split("/") if part.strip()]
+    return tuple(parts[:-1])
+
+
 def _is_expandable_leaf(leaf):
     normalized_leaf = _normalize_for_match(leaf)
     if not _is_useful_match_term(normalized_leaf):
@@ -631,15 +639,42 @@ def _is_expandable_leaf(leaf):
     return len(normalized_leaf) >= 4
 
 
-def _match_profile_mode():
-    if os.getenv("ENABLE_LLM_MATCH_PROFILE", "1").lower() in {"0", "false", "no", "off"}:
-        return "off"
+def _is_expandable_parent(parent, sibling_rules):
+    if not parent or len(sibling_rules) <= 1:
+        return False
 
-    mode = os.getenv("LLM_MATCH_PROFILE_MODE", "off").strip().lower()
-    if mode not in MATCH_PROFILE_MODES:
-        return "off"
+    if len(sibling_rules) > SAME_PARENT_MAX_SIBLINGS:
+        return False
 
-    return mode
+    normalized_parent = _normalize_for_match(parent[-1])
+    if not _is_useful_match_term(normalized_parent):
+        return False
+
+    if normalized_parent in GENERIC_MATCH_TERMS | LOW_INFORMATION_FIELD_TOKENS:
+        return False
+
+    if _is_structural_parent_label(normalized_parent):
+        return False
+
+    useful_leaf_count = sum(
+        1 for rule in sibling_rules
+        if _is_expandable_leaf(_classification_leaf(rule))
+    )
+    return useful_leaf_count >= 2
+
+
+def _is_structural_parent_label(value):
+    return any(
+        marker in value
+        for marker in (
+            "字典",
+            "索引",
+            "目录",
+            "代码表",
+            "映射",
+            "基础表",
+        )
+    )
 
 
 def _should_generate_search_hints(column_info, scored_candidates):
@@ -650,6 +685,28 @@ def _should_generate_search_hints(column_info, scored_candidates):
     if mode == "always":
         return True
 
+    if _is_low_recall_search_hint_case(column_info, scored_candidates):
+        return True
+
+    return False
+
+
+def _should_prepare_search_hints(column_info, scored_candidates):
+    if (
+        _is_low_semantic_technical_field(column_info)
+        or _is_attribute_only_semantic_field(column_info)
+        or _is_low_information_generic_field(column_info)
+    ):
+        return False
+
+    return _should_generate_search_hints(column_info, scored_candidates)
+
+
+def _search_hint_weight(column_info, scored_candidates):
+    return SEARCH_HINT_LOW_RECALL_WEIGHT
+
+
+def _is_low_recall_search_hint_case(column_info, scored_candidates):
     positive_candidates = [
         (score, rule) for score, rule in scored_candidates
         if score >= WIDE_MIN_CANDIDATE_SCORE
@@ -676,14 +733,17 @@ def _search_hints_mode():
     return mode
 
 
-def _generate_search_hints(column_info):
+def _generate_search_hints(column_info, rule_keywords=None):
     try:
         from llm_search_hints import generate_search_hints
     except ImportError:
         return []
 
     try:
-        return generate_search_hints(column_info)
+        return generate_search_hints(
+            column_info,
+            rule_keywords=rule_keywords,
+        )
     except Exception:
         return []
 
@@ -703,16 +763,24 @@ def _generate_search_hints_batch(column_infos, rule_keywords=None):
         return {}
 
 
-def _build_search_hint_keyword_bank(classification_rules, limit=220):
-    path_terms = {}
+def _build_search_hint_keyword_bank(classification_rules, limit=160):
+    leaf_terms = {}
+    branch_terms = {}
     description_terms = {}
     description_counts = {}
 
     for rule in classification_rules:
-        for part in rule.get("classification_parts", []):
-            _add_keyword_bank_term(path_terms, part, 5)
+        classification_parts = rule.get("classification_parts", [])
+        for part in classification_parts[:-1]:
+            _add_keyword_bank_term(branch_terms, part, 1)
             for token in _extract_terms(part):
-                _add_keyword_bank_term(path_terms, token, 4)
+                _add_keyword_bank_term(branch_terms, token, 1)
+
+        leaf = _classification_leaf(rule)
+        if not _is_structural_parent_label(_normalize_for_match(leaf)):
+            _add_keyword_bank_term(leaf_terms, leaf, 2)
+            for token in _extract_terms(leaf):
+                _add_keyword_bank_term(leaf_terms, token, 2)
 
         for token in _extract_terms(rule.get("classification_description", "")):
             if not _is_search_hint_bank_term(token):
@@ -721,16 +789,19 @@ def _build_search_hint_keyword_bank(classification_rules, limit=220):
             description_counts[token] = description_counts.get(token, 0) + 1
             _add_keyword_bank_term(description_terms, token, 4)
 
-    path_limit = min(70, limit // 2)
-    description_limit = limit - path_limit
-    terms = (
-        _rank_keyword_bank_terms(path_terms, {}, path_limit)
-        + _rank_keyword_bank_terms(
-            description_terms,
-            description_counts,
-            description_limit,
-        )
+    description_limit = max(80, int(limit * 0.75))
+    leaf_limit = max(0, limit - description_limit)
+    ranked_description_terms = _rank_keyword_bank_terms(
+        description_terms,
+        description_counts,
+        description_limit,
     )
+    ranked_leaf_terms = _rank_keyword_bank_terms(
+        leaf_terms,
+        {},
+        leaf_limit,
+    )
+    terms = ranked_description_terms + ranked_leaf_terms
 
     seen = set()
     unique_terms = []
@@ -743,7 +814,12 @@ def _build_search_hint_keyword_bank(classification_rules, limit=220):
         if len(unique_terms) >= limit:
             break
 
-    return unique_terms
+    return {
+        "description_terms": ranked_description_terms,
+        "leaf_terms": ranked_leaf_terms,
+        "branch_terms": _rank_keyword_bank_terms(branch_terms, {}, limit),
+        "terms": unique_terms,
+    }
 
 
 def _add_keyword_bank_term(terms, value, score):
@@ -870,22 +946,6 @@ def _has_high_quality_term_match(source_text, rule):
     return False
 
 
-def _direct_literal_match_length(column_info, rule):
-    column_text = _normalize_for_match(
-        " ".join(_metadata_values(column_info))
-    )
-    rule_text = _normalize_for_match(
-        " ".join(
-            [
-                rule.get("classification_path", ""),
-                rule.get("classification_description", ""),
-            ]
-        )
-    )
-
-    return _longest_common_token_length(column_text, rule_text)
-
-
 def _is_ambiguous_column(column_info):
     tokens = []
     for value in _metadata_values(column_info):
@@ -920,26 +980,58 @@ def _is_low_information_generic_field(column_info):
     return not table_tokens or all(token in GENERIC_TABLE_TOKENS for token in table_tokens)
 
 
+def _is_attribute_only_semantic_field(column_info):
+    labels = []
+    for value in _metadata_values_for_keys(column_info, SEMANTIC_METADATA_KEYS):
+        label = _last_label_part(value)
+        if label and label not in labels:
+            labels.append(label)
+
+    if not labels:
+        return False
+
+    if any(_has_specific_attribute_object(label) for label in labels):
+        return False
+
+    return all(
+        label in LOW_INFORMATION_FIELD_TOKENS | GENERIC_MATCH_TERMS
+        for label in labels
+    )
+
+
+def _has_specific_attribute_object(label):
+    for suffix in LOW_INFORMATION_FIELD_TOKENS | GENERIC_MATCH_TERMS:
+        if not label.endswith(suffix) or len(label) <= len(suffix) + 1:
+            continue
+
+        prefix = label[: -len(suffix)]
+        if prefix and prefix not in LOW_INFORMATION_FIELD_TOKENS | GENERIC_MATCH_TERMS:
+            return True
+
+    return False
+
+
+def _last_label_part(value):
+    normalized_value = _normalize_for_match(value)
+    if not normalized_value:
+        return ""
+
+    parts = [
+        part for part in re.split(r"[\s,，;；|/／、]+", str(value or "").strip())
+        if part.strip()
+    ]
+    if not parts:
+        return normalized_value
+
+    return _normalize_for_match(parts[-1])
+
+
 def _field_tokens(value):
     tokens = []
     normalized_value = _normalize_for_match(value)
     tokens.extend(_extract_terms(value))
     tokens.extend(_literal_match_tokens(normalized_value))
     return [token for token in dict.fromkeys(tokens) if token]
-
-
-def _longest_common_token_length(left, right):
-    left_tokens = _literal_match_tokens(left)
-    right_tokens = _literal_match_tokens(right)
-    longest = 0
-
-    for left_token in left_tokens:
-        for right_token in right_tokens:
-            longest = max(longest, _longest_common_substring_length(left_token, right_token))
-            if longest >= CLEAR_STRONG_DIRECT_MATCH_LENGTH:
-                return longest
-
-    return longest
 
 
 def _literal_match_tokens(value):
@@ -973,39 +1065,11 @@ def _has_strong_token(value):
     return len(value) >= 3
 
 
-def _enrich_candidate_rules(column_info, candidate_rules):
-    try:
-        from llm_match_profile import enrich_candidate_rules_for_column
-    except ImportError:
-        return {
-            "source": "import_error",
-            "updated_rules": 0,
-        }
-
-    try:
-        return enrich_candidate_rules_for_column(column_info, candidate_rules)
-    except Exception as exc:
-        return {
-            "source": "error",
-            "updated_rules": 0,
-            "error": str(exc),
-        }
-
-
-def _match_profile_status():
-    try:
-        from llm_match_profile import get_match_profile_status
-    except ImportError:
-        return {
-            "enabled": False,
-            "source": "import_error",
-            "updated_rules": 0,
-        }
-
-    return get_match_profile_status()
-
-
-def _build_column_search_text(column_info, extra_values=None):
+def _build_column_search_text(
+    column_info,
+    extra_values=None,
+    extra_weight=SEARCH_HINT_LOW_RECALL_WEIGHT,
+):
     entries = _weighted_metadata_entries(column_info)
 
     if extra_values:
@@ -1017,7 +1081,7 @@ def _build_column_search_text(column_info, extra_values=None):
                         "key": "search_hint",
                         "text": normalized_value,
                         "raw": _normalize_cell(value),
-                        "weight": 1.4,
+                        "weight": extra_weight,
                     }
                 )
 

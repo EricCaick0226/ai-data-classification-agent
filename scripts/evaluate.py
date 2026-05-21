@@ -48,13 +48,11 @@ RESULT_COLUMNS = [
     "total_elapsed_seconds",
     "classifier_model",
 ]
-MATCH_PROFILE_MODES = {"off", "always", "auto"}
 SEARCH_HINTS_MODES = {"off", "always", "auto"}
 
 
 def main():
     args = parse_args()
-    os.environ["LLM_MATCH_PROFILE_MODE"] = args.mode
     os.environ["LLM_SEARCH_HINTS_MODE"] = args.search_hints_mode
     sys.path.insert(0, str(SRC_DIR))
 
@@ -95,12 +93,10 @@ def main():
     metrics = get_metrics()
     summary = _build_summary(
         result_df=result_df,
-        mode=args.mode,
         input_path=args.input,
         rules_path=args.rules,
         elapsed_seconds=elapsed_seconds,
         metrics=metrics,
-        match_profile_status=rule_catalog.match_profile_status or {},
         search_hints_mode=args.search_hints_mode,
         classifier_workers=args.classifier_workers,
     )
@@ -129,12 +125,6 @@ def parse_args():
         help="Rule Excel path.",
     )
     parser.add_argument(
-        "--mode",
-        choices=sorted(MATCH_PROFILE_MODES),
-        default="off",
-        help="First LLM match profile mode.",
-    )
-    parser.add_argument(
         "--search-hints-mode",
         choices=sorted(SEARCH_HINTS_MODES),
         default="off",
@@ -143,8 +133,8 @@ def parse_args():
     parser.add_argument(
         "--search-hints-batch-size",
         type=int,
-        default=_env_int("SEARCH_HINTS_BATCH_SIZE", 5),
-        help="How many weak-recall columns to send in one search-hints request.",
+        default=_env_int("SEARCH_HINTS_BATCH_SIZE", 3),
+        help="How many search-hint columns to send in one request.",
     )
     parser.add_argument(
         "--classifier-workers",
@@ -415,12 +405,10 @@ def _compare_result(row, actual):
 
 def _build_summary(
     result_df,
-    mode,
     input_path,
     rules_path,
     elapsed_seconds,
     metrics,
-    match_profile_status,
     search_hints_mode,
     classifier_workers,
 ):
@@ -429,10 +417,8 @@ def _build_summary(
     review_required = int(result_df["actual_review_required"].sum())
 
     return {
-        "mode": mode,
         "input": input_path,
         "rules": rules_path,
-        "match_profile_status": match_profile_status,
         "search_hints_mode": search_hints_mode,
         "classifier_workers": classifier_workers,
         "total": total,
@@ -442,8 +428,6 @@ def _build_summary(
         "level_accuracy": _mean(result_df["level_ok"]),
         "review_accuracy": _mean(result_df["review_ok"]),
         "all_accuracy": _mean(result_df["all_ok"]),
-        "first_llm_calls": metrics.get("match_profile_llm_calls", 0),
-        "first_llm_seconds": round(metrics.get("match_profile_llm_seconds", 0), 2),
         "search_hints_llm_calls": metrics.get("search_hints_llm_calls", 0),
         "search_hints_llm_seconds": round(metrics.get("search_hints_llm_seconds", 0), 2),
         "program_auto_accepts": metrics.get("program_auto_accepts", 0),
@@ -455,10 +439,8 @@ def _build_summary(
 
 def _print_summary(summary, result_df):
     print("Evaluation Summary")
-    print(f"mode: {summary['mode']}")
     print(f"input: {summary['input']}")
     print(f"rules: {summary['rules']}")
-    print(f"match_profile_status: {summary['match_profile_status']}")
     print(f"search_hints_mode: {summary['search_hints_mode']}")
     print(f"classifier_workers: {summary['classifier_workers']}")
     print(f"total: {summary['total']}")
@@ -471,8 +453,6 @@ def _print_summary(summary, result_df):
     print(f"search_hints_llm_calls: {summary['search_hints_llm_calls']}")
     print(f"search_hints_llm_seconds: {summary['search_hints_llm_seconds']}")
     print(f"program_auto_accepts: {summary['program_auto_accepts']}")
-    print(f"first_llm_calls: {summary['first_llm_calls']}")
-    print(f"first_llm_seconds: {summary['first_llm_seconds']}")
     print(f"classifier_llm_calls: {summary['classifier_llm_calls']}")
     print(f"classifier_llm_seconds: {summary['classifier_llm_seconds']}")
     print(f"elapsed_seconds: {summary['elapsed_seconds']}")

@@ -61,9 +61,8 @@ Optional task-specific model overrides:
 ```bash
 export CLASSIFIER_MODEL="qwen3.6-27b"
 export SEARCH_HINTS_MODEL="qwen3.6-27b"
-export MATCH_PROFILE_MODEL="qwen3.6-27b"
 export LLM_MAX_RETRIES="0"
-export SEARCH_HINTS_BATCH_SIZE="5"
+export SEARCH_HINTS_BATCH_SIZE="3"
 export SEARCH_HINTS_TIMEOUT_SECONDS="90"
 export SEARCH_HINTS_MAX_TOKENS="220"
 export CLASSIFIER_WORKERS="3"

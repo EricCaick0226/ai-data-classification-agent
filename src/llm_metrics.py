@@ -4,8 +4,6 @@ from threading import Lock
 _COUNTERS = {
     "search_hints_llm_calls": 0,
     "search_hints_llm_seconds": 0.0,
-    "match_profile_llm_calls": 0,
-    "match_profile_llm_seconds": 0.0,
     "classifier_llm_calls": 0,
     "classifier_llm_seconds": 0.0,
     "program_auto_accepts": 0,
