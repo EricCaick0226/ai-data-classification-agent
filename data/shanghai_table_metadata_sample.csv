@@ -1,0 +1,3 @@
+table_name,table_business_description,subject_type,business_domain,source,confidence
+CDC_TB_KJK_LL,慢病建卡履历信息,居民/患者,公共卫生/疾病控制,human_test,0.9
+CDC_TB_XT_MBDJ,慢病建卡登记信息,居民/患者,公共卫生/疾病控制,human_test,0.9

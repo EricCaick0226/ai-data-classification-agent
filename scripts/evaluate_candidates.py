@@ -46,6 +46,10 @@ def main():
         _term_match_weight,
         load_rule_catalog,
     )
+    from table_metadata import (
+        enrich_column_infos_with_table_metadata,
+        load_table_metadata,
+    )
 
     eval_df = _read_eval_input(args.input)
     eval_df = _slice_eval_input(
@@ -58,6 +62,12 @@ def main():
     reset_metrics()
     eval_rows = list(eval_df.iterrows())
     column_infos = [_column_info(row) for _, row in eval_rows]
+    table_metadata_status = _prepare_table_metadata(
+        args.table_metadata,
+        column_infos,
+        load_table_metadata,
+        enrich_column_infos_with_table_metadata,
+    )
     search_hints_started_at = time.perf_counter()
     search_hints_status = rule_catalog.prepare_search_hints(
         column_infos,
@@ -101,7 +111,7 @@ def main():
             column_info,
             limit=args.candidate_limit,
         )
-        rows.append(_compare_candidates(row, candidates))
+        rows.append(_compare_candidates(row, column_info, candidates))
 
     result_df = pd.DataFrame(rows)
     summary = _build_summary(
@@ -114,6 +124,8 @@ def main():
         table_context_mode=args.table_context_mode,
         table_context_status=table_context_status,
         table_context_seconds=table_context_prepare_seconds,
+        table_metadata_path=args.table_metadata,
+        table_metadata_status=table_metadata_status,
         metrics=get_metrics(),
     )
     _print_summary(summary, result_df)
@@ -188,6 +200,14 @@ def parse_args():
         choices=sorted(TABLE_CONTEXT_MODES),
         default="off",
         help="Whether to add generic same-table candidate context.",
+    )
+    parser.add_argument(
+        "--table-metadata",
+        default=None,
+        help=(
+            "Optional CSV/XLSX with table_name, table_business_description, "
+            "subject_type, and business_domain columns."
+        ),
     )
     parser.add_argument(
         "--limit",
@@ -281,10 +301,27 @@ def _column_info(row):
     }
 
 
-def _compare_candidates(row, candidates):
+def _prepare_table_metadata(
+    table_metadata_path,
+    column_infos,
+    load_table_metadata,
+    enrich_column_infos_with_table_metadata,
+):
+    if not table_metadata_path:
+        return {"enabled": False}
+
+    metadata_by_table = load_table_metadata(table_metadata_path)
+    status = enrich_column_infos_with_table_metadata(
+        column_infos,
+        metadata_by_table,
+    )
+    _print_table_metadata_status(table_metadata_path, status)
+    return status
+
+
+def _compare_candidates(row, column_info, candidates):
     expected_path = _clean_value(row["expected_classification_path"])
     expected_review = _to_bool(row["expected_review_required"])
-    column_info = _column_info(row)
     candidate_paths = [
         candidate["classification_path"]
         for candidate in candidates
@@ -320,6 +357,8 @@ def _build_summary(
     table_context_mode,
     table_context_status,
     table_context_seconds,
+    table_metadata_path,
+    table_metadata_status,
     metrics,
 ):
     labeled_df = result_df[result_df["expected_classification_path"].astype(bool)]
@@ -333,6 +372,10 @@ def _build_summary(
         "ai_rules": ai_rules_path or "",
         "candidate_limit": candidate_limit,
         "search_hints_mode": search_hints_mode,
+        "table_metadata": table_metadata_path or "",
+        "table_metadata_tables": table_metadata_status.get("tables", 0),
+        "table_metadata_matched_tables": table_metadata_status.get("matched_tables", 0),
+        "table_metadata_matched_columns": table_metadata_status.get("matched_columns", 0),
         "table_context_mode": table_context_mode,
         "table_context_tables": table_context_status.get("profiled_tables", 0),
         "table_context_seconds": round(table_context_seconds, 2),
@@ -362,6 +405,17 @@ def _print_summary(summary, result_df):
         print(f"ai_rules: {summary['ai_rules']}")
     print(f"candidate_limit: {summary['candidate_limit']}")
     print(f"search_hints_mode: {summary['search_hints_mode']}")
+    if summary.get("table_metadata"):
+        print(f"table_metadata: {summary['table_metadata']}")
+        print(f"table_metadata_tables: {summary['table_metadata_tables']}")
+        print(
+            "table_metadata_matched_tables: "
+            f"{summary['table_metadata_matched_tables']}"
+        )
+        print(
+            "table_metadata_matched_columns: "
+            f"{summary['table_metadata_matched_columns']}"
+        )
     print(f"table_context_mode: {summary['table_context_mode']}")
     print(f"table_context_tables: {summary['table_context_tables']}")
     print(f"table_context_seconds: {summary['table_context_seconds']}")
@@ -423,6 +477,21 @@ def _print_table_context_status(status, elapsed_seconds):
     print(
         "[TableContext] tables={tables} profiled_tables={profiled_tables} "
         "elapsed={elapsed:.2f}s".format(elapsed=elapsed_seconds, **status),
+        flush=True,
+    )
+
+
+def _print_table_metadata_status(path, status):
+    if not status.get("enabled"):
+        print(f"[TableMetadata] path={path} loaded=0 matched_columns=0", flush=True)
+        return
+
+    print(
+        "[TableMetadata] "
+        f"path={path} "
+        f"tables={status.get('tables', 0)} "
+        f"matched_tables={status.get('matched_tables', 0)} "
+        f"matched_columns={status.get('matched_columns', 0)}",
         flush=True,
     )
 

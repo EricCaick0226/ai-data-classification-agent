@@ -208,8 +208,11 @@ def _build_column_text(column_info):
             "字段注释",
             "remarks",
             "table_description",
+            "table_business_description",
             "table_comment",
             "表注释",
+            "business_domain",
+            "subject_type",
         )
     ]
     return _normalize_for_match(" ".join(values))

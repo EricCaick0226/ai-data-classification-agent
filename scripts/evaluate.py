@@ -60,6 +60,10 @@ def main():
     from classifier import classify_column
     from llm_metrics import get_metrics, reset_metrics
     from rules import load_rule_catalog
+    from table_metadata import (
+        enrich_column_infos_with_table_metadata,
+        load_table_metadata,
+    )
 
     eval_df = _read_eval_input(args.input)
     eval_df = _slice_eval_input(
@@ -73,6 +77,13 @@ def main():
     started_at = time.perf_counter()
     eval_rows = list(eval_df.iterrows())
     column_infos = [_column_info(row) for _, row in eval_rows]
+    table_metadata_status = _prepare_table_metadata(
+        args.table_metadata,
+        column_infos,
+        load_table_metadata,
+        enrich_column_infos_with_table_metadata,
+        quiet=args.quiet,
+    )
     search_hints_status = rule_catalog.prepare_search_hints(
         column_infos,
         batch_size=args.search_hints_batch_size,
@@ -111,6 +122,8 @@ def main():
         table_context_mode=args.table_context_mode,
         table_context_status=table_context_status,
         table_context_seconds=table_context_seconds,
+        table_metadata_path=args.table_metadata,
+        table_metadata_status=table_metadata_status,
         classifier_workers=args.classifier_workers,
     )
 
@@ -162,6 +175,14 @@ def parse_args():
         choices=sorted(TABLE_CONTEXT_MODES),
         default="off",
         help="Whether to add generic same-table candidate context.",
+    )
+    parser.add_argument(
+        "--table-metadata",
+        default=None,
+        help=(
+            "Optional CSV/XLSX with table_name, table_business_description, "
+            "subject_type, and business_domain columns."
+        ),
     )
     parser.add_argument(
         "--classifier-workers",
@@ -235,6 +256,26 @@ def _column_info(row):
         column: _clean_value(row[column])
         for column in METADATA_COLUMNS
     }
+
+
+def _prepare_table_metadata(
+    table_metadata_path,
+    column_infos,
+    load_table_metadata,
+    enrich_column_infos_with_table_metadata,
+    quiet,
+):
+    if not table_metadata_path:
+        return {"enabled": False}
+
+    metadata_by_table = load_table_metadata(table_metadata_path)
+    status = enrich_column_infos_with_table_metadata(
+        column_infos,
+        metadata_by_table,
+    )
+    if not quiet:
+        _print_table_metadata_status(table_metadata_path, status)
+    return status
 
 
 def _evaluate_rows(
@@ -359,6 +400,21 @@ def _print_table_context_status(status, elapsed_seconds):
     )
 
 
+def _print_table_metadata_status(path, status):
+    if not status.get("enabled"):
+        print(f"[TableMetadata] path={path} loaded=0 matched_columns=0", flush=True)
+        return
+
+    print(
+        "[TableMetadata] "
+        f"path={path} "
+        f"tables={status.get('tables', 0)} "
+        f"matched_tables={status.get('matched_tables', 0)} "
+        f"matched_columns={status.get('matched_columns', 0)}",
+        flush=True,
+    )
+
+
 def _print_row_finish(compared, elapsed_seconds):
     status = "ok" if compared["all_ok"] else "mismatch"
     if compared["actual_review_required"]:
@@ -452,6 +508,8 @@ def _build_summary(
     table_context_mode,
     table_context_status,
     table_context_seconds,
+    table_metadata_path,
+    table_metadata_status,
     classifier_workers,
 ):
     total = len(result_df)
@@ -463,6 +521,10 @@ def _build_summary(
         "rules": rules_path,
         "ai_rules": ai_rules_path or "",
         "search_hints_mode": search_hints_mode,
+        "table_metadata": table_metadata_path or "",
+        "table_metadata_tables": table_metadata_status.get("tables", 0),
+        "table_metadata_matched_tables": table_metadata_status.get("matched_tables", 0),
+        "table_metadata_matched_columns": table_metadata_status.get("matched_columns", 0),
         "table_context_mode": table_context_mode,
         "table_context_tables": table_context_status.get("profiled_tables", 0),
         "table_context_seconds": round(table_context_seconds, 2),
@@ -490,6 +552,17 @@ def _print_summary(summary, result_df):
     if summary.get("ai_rules"):
         print(f"ai_rules: {summary['ai_rules']}")
     print(f"search_hints_mode: {summary['search_hints_mode']}")
+    if summary.get("table_metadata"):
+        print(f"table_metadata: {summary['table_metadata']}")
+        print(f"table_metadata_tables: {summary['table_metadata_tables']}")
+        print(
+            "table_metadata_matched_tables: "
+            f"{summary['table_metadata_matched_tables']}"
+        )
+        print(
+            "table_metadata_matched_columns: "
+            f"{summary['table_metadata_matched_columns']}"
+        )
     print(f"table_context_mode: {summary['table_context_mode']}")
     print(f"table_context_tables: {summary['table_context_tables']}")
     print(f"table_context_seconds: {summary['table_context_seconds']}")
