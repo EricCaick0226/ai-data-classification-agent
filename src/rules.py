@@ -16,6 +16,43 @@ CLASSIFICATION_COLUMNS = [
     "推荐分级",
     "分类说明",
 ]
+AI_CLASSIFICATION_SHEET_NAME = "classification_rules"
+AI_RULE_CONTEXT_SHEET_NAME = "rule_context"
+AI_PATH_COLUMNS = (
+    "classification_path",
+    "分类路径",
+)
+AI_SPLIT_PATH_COLUMNS = (
+    "资源属性",
+    "类",
+    "项",
+    "目",
+)
+AI_HUMAN_SPLIT_PATH_COLUMNS = tuple(CLASSIFICATION_COLUMNS[:5])
+AI_LEVEL_COLUMNS = (
+    "推荐数据级别",
+    "数据级别",
+    "推荐分级",
+    "security_level",
+)
+AI_DESCRIPTION_COLUMNS = (
+    "分类说明",
+    "description",
+    "备注",
+)
+AI_CONTEXT_TEXT_COLUMNS = (
+    "数据范围及示例",
+    "字段关键词",
+    "业务场景关键词",
+    "对象类型",
+    "数据加工程度",
+    "影响对象",
+    "影响程度",
+    "推荐数据级别",
+    "数据级别",
+    "补充说明",
+    "备注",
+)
 
 LEVEL_COLUMNS = [
     "安全等级",
@@ -133,6 +170,9 @@ METADATA_FIELD_WEIGHTS = (
     ("table_comment", 1.3),
     ("表注释", 1.3),
     ("remarks", 1.1),
+    ("table_business_description", 0.45),
+    ("business_domain", 0.35),
+    ("subject_type", 0.25),
     ("table_name", 1.0),
     ("column_name", 1.0),
     ("column_type", 0.3),
@@ -153,6 +193,96 @@ class RuleCatalog:
     classification_rules: list[dict]
     level_rules: dict[str, dict]
     search_hints_by_key: dict[str, list[str]] = field(default_factory=dict)
+    table_profiles_by_name: dict[str, list[dict]] = field(default_factory=dict)
+
+    def prepare_table_profiles(self, column_infos, candidate_limit=20):
+        self.table_profiles_by_name = {}
+        grouped_columns = {}
+        for column_info in column_infos:
+            table_name = _normalize_cell(column_info.get("table_name"))
+            if not table_name:
+                continue
+
+            grouped_columns.setdefault(table_name, []).append(column_info)
+
+        status = {
+            "enabled": bool(grouped_columns),
+            "tables": len(grouped_columns),
+            "profiled_tables": 0,
+        }
+        for table_name, table_columns in grouped_columns.items():
+            profile = self._build_table_profile(
+                table_columns=table_columns,
+                candidate_limit=candidate_limit,
+            )
+            if not profile:
+                continue
+
+            self.table_profiles_by_name[table_name] = profile
+            status["profiled_tables"] += 1
+
+        return status
+
+    def _build_table_profile(self, table_columns, candidate_limit):
+        candidate_limit = _positive_int(candidate_limit, DEFAULT_CANDIDATE_LIMIT)
+        path_scores = {}
+        path_support = {}
+        path_best_rule = {}
+        for column_info in table_columns:
+            candidates = self.get_candidate_rules(
+                column_info,
+                limit=candidate_limit,
+                use_table_profile=False,
+            )
+            if not candidates:
+                continue
+
+            for candidate in candidates[:5]:
+                rank = int(candidate.get("candidate_rank") or 0)
+                if rank <= 0:
+                    continue
+
+                path = candidate.get("classification_path", "")
+                if not path:
+                    continue
+
+                score = float(candidate.get("program_match_score") or 0)
+                contribution = max(0.5, 6 - rank) + min(score, 10) * 0.15
+                path_scores[path] = path_scores.get(path, 0) + contribution
+                path_support[path] = path_support.get(path, 0) + 1
+                path_best_rule.setdefault(path, candidate)
+
+        table_size = len(table_columns)
+        min_support = max(2, min(4, math.ceil(table_size * 0.08)))
+        profile = []
+        for path, score in path_scores.items():
+            support = path_support.get(path, 0)
+            if support < min_support:
+                continue
+
+            support_ratio = support / table_size if table_size else 0
+            if support_ratio < 0.05:
+                continue
+
+            profile.append(
+                {
+                    "path": path,
+                    "score": round(score, 3),
+                    "support": support,
+                    "support_ratio": round(support_ratio, 3),
+                    "rule": path_best_rule[path],
+                }
+            )
+
+        profile.sort(
+            key=lambda item: (
+                item["support"],
+                item["score"],
+                item["path"],
+            ),
+            reverse=True,
+        )
+        return profile[:10]
 
     def prepare_search_hints(self, column_infos, batch_size=3):
         mode = _search_hints_mode()
@@ -208,7 +338,12 @@ class RuleCatalog:
     def get_level_rule(self, security_level):
         return self.level_rules.get(str(security_level).strip())
 
-    def get_candidate_rules(self, column_info, limit=DEFAULT_CANDIDATE_LIMIT):
+    def get_candidate_rules(
+        self,
+        column_info,
+        limit=DEFAULT_CANDIDATE_LIMIT,
+        use_table_profile=True,
+    ):
         if (
             _is_low_semantic_technical_field(column_info)
             or _is_attribute_only_semantic_field(column_info)
@@ -274,23 +409,114 @@ class RuleCatalog:
             if score >= final_min_score
         ][:limit]
 
+        if use_table_profile:
+            candidate_rules = self._merge_table_profile_candidates(
+                column_info=column_info,
+                candidate_rules=candidate_rules,
+                limit=limit,
+            )
+
         return candidate_rules
 
+    def _merge_table_profile_candidates(self, column_info, candidate_rules, limit):
+        if not _should_use_table_profile_candidates(column_info, candidate_rules):
+            return candidate_rules
 
-def load_rule_catalog(excel_path):
-    classification_df = _read_template_sheet(
-        excel_path,
-        preferred_sheet_name=CLASSIFICATION_SHEET_NAME,
-        required_columns=CLASSIFICATION_COLUMNS,
-    )
-    level_df = _read_template_sheet(
-        excel_path,
-        preferred_sheet_name=LEVEL_SHEET_NAME,
-        required_columns=LEVEL_COLUMNS,
-    )
+        profile_slots = _table_profile_slot_count(column_info, candidate_rules, limit)
+        base_limit = max(0, limit - profile_slots)
+        merged_candidates = [
+            _copy_candidate_rule(rule)
+            for rule in candidate_rules[:base_limit]
+        ]
+        included_paths = {
+            rule.get("classification_path", "")
+            for rule in merged_candidates
+        }
+        for profile_item in self._table_profile(column_info):
+            rule = profile_item.get("rule")
+            if not rule:
+                continue
 
-    classification_rules = _build_classification_rules(classification_df)
-    level_rules = _build_level_rules(level_df)
+            path = rule.get("classification_path", "")
+            if not path or path in included_paths:
+                continue
+
+            candidate = _copy_candidate_rule(rule)
+            candidate["table_profile_score"] = profile_item.get("score")
+            candidate["table_profile_support"] = profile_item.get("support")
+            candidate["table_profile_support_ratio"] = profile_item.get("support_ratio")
+            candidate["program_match_score"] = round(
+                max(1.0, min(1.95, float(profile_item.get("score") or 0) / 10)),
+                2,
+            )
+            merged_candidates.append(candidate)
+            included_paths.add(path)
+            if len(merged_candidates) >= limit:
+                break
+
+        return _rerank_candidate_rules(merged_candidates[:limit])
+
+    def _table_profile_candidates(self, column_info, limit):
+        candidates = []
+        for profile_item in self._table_profile(column_info):
+            rule = profile_item.get("rule")
+            if not rule:
+                continue
+
+            candidate = _copy_candidate_rule(rule)
+            candidate["table_profile_score"] = profile_item.get("score")
+            candidate["table_profile_support"] = profile_item.get("support")
+            candidate["table_profile_support_ratio"] = profile_item.get("support_ratio")
+            candidate["program_match_score"] = round(
+                max(1.0, min(1.95, float(profile_item.get("score") or 0) / 10)),
+                2,
+            )
+            candidates.append(candidate)
+            if len(candidates) >= limit:
+                break
+
+        return _rerank_candidate_rules(candidates)
+
+    def _table_profile(self, column_info):
+        table_name = _normalize_cell(column_info.get("table_name"))
+        if not table_name:
+            return []
+
+        return self.table_profiles_by_name.get(table_name, [])
+
+
+def load_rule_catalog(excel_path, ai_rules_path=None):
+    ai_rules_path = ai_rules_path or os.getenv("AI_RULES_PATH", "")
+    if ai_rules_path:
+        classification_df = _read_template_sheet(
+            excel_path,
+            preferred_sheet_name=CLASSIFICATION_SHEET_NAME,
+            required_columns=CLASSIFICATION_COLUMNS,
+        )
+        level_df = _read_template_sheet(
+            excel_path,
+            preferred_sheet_name=LEVEL_SHEET_NAME,
+            required_columns=LEVEL_COLUMNS,
+        )
+        classification_rules = _build_classification_rules(classification_df)
+        ai_context_df = _read_ai_rule_context(ai_rules_path)
+        _apply_ai_rule_context(classification_rules, ai_context_df)
+        level_rules = _build_level_rules(level_df)
+    elif _is_ai_rule_workbook(excel_path):
+        classification_rules, level_rules = _load_ai_rule_catalog(excel_path)
+    else:
+        classification_df = _read_template_sheet(
+            excel_path,
+            preferred_sheet_name=CLASSIFICATION_SHEET_NAME,
+            required_columns=CLASSIFICATION_COLUMNS,
+        )
+        level_df = _read_template_sheet(
+            excel_path,
+            preferred_sheet_name=LEVEL_SHEET_NAME,
+            required_columns=LEVEL_COLUMNS,
+        )
+        classification_rules = _build_classification_rules(classification_df)
+        level_rules = _build_level_rules(level_df)
 
     if not classification_rules:
         raise ValueError("No classification rules found in the rule Excel file.")
@@ -346,7 +572,7 @@ def _read_template_sheet(excel_path, preferred_sheet_name, required_columns):
         if missing_columns:
             continue
 
-        return df[required_columns].copy()
+        return df.copy()
 
     raise ValueError(
         "Could not find a sheet with required columns: "
@@ -379,6 +605,7 @@ def _build_classification_rules(df):
 
         recommended_level = _normalize_cell(row.get("推荐分级"))
         description = _normalize_cell(row.get("分类说明"))
+        context = _build_ai_rule_context(row)
 
         rules.append(
             {
@@ -386,15 +613,285 @@ def _build_classification_rules(df):
                 "classification_parts": classification_parts,
                 "recommended_level": recommended_level,
                 "classification_description": description,
+                "classification_context": context,
                 "match_terms": _build_rule_match_terms(
                     classification_parts=classification_parts,
                     description=description,
+                    context=context,
                 ),
             }
         )
 
     _prune_common_match_terms(rules)
     return rules
+
+
+def _is_ai_rule_workbook(excel_path):
+    try:
+        xls = pd.ExcelFile(excel_path)
+    except (ImportError, ValueError, FileNotFoundError):
+        return False
+
+    return (
+        AI_CLASSIFICATION_SHEET_NAME in xls.sheet_names
+        or AI_RULE_CONTEXT_SHEET_NAME in xls.sheet_names
+    )
+
+
+def _load_ai_rule_catalog(ai_rules_path):
+    classification_df = _read_ai_classification_rules(ai_rules_path)
+    context_df = _read_ai_rule_context(ai_rules_path, required=False)
+    classification_rules = _build_ai_classification_rules(classification_df)
+    if not context_df.empty:
+        _apply_ai_rule_context(classification_rules, context_df)
+
+    level_rules = _default_level_rules()
+    for rule in classification_rules:
+        level = _normalize_security_level(rule.get("recommended_level"))
+        if level:
+            level_rules.setdefault(level, _default_level_rule(level))
+
+    return classification_rules, level_rules
+
+
+def _read_ai_classification_rules(ai_rules_path):
+    xls = _open_ai_workbook(ai_rules_path)
+    raw_df = pd.read_excel(
+        ai_rules_path,
+        sheet_name=_select_ai_sheet(xls, AI_CLASSIFICATION_SHEET_NAME),
+        header=None,
+    )
+    header_index = _find_ai_header_index(raw_df)
+    if header_index is None:
+        raise ValueError(
+            "AI rules sheet classification_rules must contain classification_path "
+            "or 资源属性/类/项/目 columns."
+        )
+
+    return _dataframe_from_header(raw_df, header_index)
+
+
+def _read_ai_rule_context(ai_rules_path, required=True):
+    xls = _open_ai_workbook(ai_rules_path)
+    if AI_RULE_CONTEXT_SHEET_NAME not in xls.sheet_names:
+        if required:
+            raise ValueError("AI rules workbook is missing sheet: rule_context")
+        return pd.DataFrame()
+
+    raw_df = pd.read_excel(
+        ai_rules_path,
+        sheet_name=AI_RULE_CONTEXT_SHEET_NAME,
+        header=None,
+    )
+    header_index = _find_ai_header_index(raw_df)
+    if header_index is None:
+        if required:
+            raise ValueError(
+                "AI rules sheet rule_context must contain classification_path "
+                "or 资源属性/类/项/目 columns."
+            )
+        return pd.DataFrame()
+
+    return _dataframe_from_header(raw_df, header_index)
+
+
+def _open_ai_workbook(ai_rules_path):
+    try:
+        return pd.ExcelFile(ai_rules_path)
+    except ImportError as exc:
+        raise RuntimeError(
+            "Reading AI rule Excel files requires openpyxl. "
+            "Use the project virtual environment: "
+            "source .venv/bin/activate, or run with .venv/bin/python."
+        ) from exc
+
+
+def _select_ai_sheet(xls, preferred_sheet_name):
+    if preferred_sheet_name in xls.sheet_names:
+        return preferred_sheet_name
+
+    for sheet_name in xls.sheet_names:
+        raw_df = pd.read_excel(xls, sheet_name=sheet_name, header=None)
+        if _find_ai_header_index(raw_df) is not None:
+            return sheet_name
+
+    raise ValueError(f"Could not find AI rules sheet: {preferred_sheet_name}")
+
+
+def _find_ai_header_index(raw_df):
+    path_columns = set(AI_PATH_COLUMNS)
+    split_path_columns = set(AI_SPLIT_PATH_COLUMNS) | set(AI_HUMAN_SPLIT_PATH_COLUMNS)
+
+    for index, row in raw_df.iterrows():
+        values = {_normalize_cell(value) for value in row.tolist()}
+        if values & path_columns:
+            return index
+        if values & split_path_columns:
+            return index
+
+    return None
+
+
+def _dataframe_from_header(raw_df, header_index):
+    headers = [_normalize_cell(value) for value in raw_df.iloc[header_index].tolist()]
+    df = raw_df.iloc[header_index + 1 :].copy()
+    df.columns = headers
+    df = df.loc[:, [column for column in df.columns if column]]
+    return df.fillna("")
+
+
+def _build_ai_classification_rules(df):
+    rules = []
+    for _, row in df.iterrows():
+        classification_parts = _ai_classification_parts(row)
+        if not classification_parts:
+            continue
+
+        recommended_level = _normalize_security_level(
+            _first_row_value(row, AI_LEVEL_COLUMNS)
+        )
+        description = _first_row_value(row, AI_DESCRIPTION_COLUMNS)
+        context = _build_ai_rule_context(row)
+        rules.append(
+            {
+                "classification_path": " / ".join(classification_parts),
+                "classification_parts": classification_parts,
+                "recommended_level": recommended_level,
+                "classification_description": description,
+                "classification_context": context,
+                "match_terms": _build_rule_match_terms(
+                    classification_parts=classification_parts,
+                    description=description,
+                    context=context,
+                ),
+            }
+        )
+
+    _prune_common_match_terms(rules)
+    return rules
+
+
+def _apply_ai_rule_context(classification_rules, context_df):
+    contexts_by_path = {}
+    levels_by_path = {}
+    for _, row in context_df.iterrows():
+        path = _ai_classification_path(row)
+        if not path:
+            continue
+
+        context = _build_ai_rule_context(row)
+        if not context:
+            context = ""
+
+        contexts_by_path.setdefault(path, []).append(context)
+        level = _normalize_security_level(_first_row_value(row, AI_LEVEL_COLUMNS))
+        if level:
+            levels_by_path.setdefault(path, []).append(level)
+
+    if not contexts_by_path and not levels_by_path:
+        return
+
+    rules_by_path = {
+        rule["classification_path"]: rule
+        for rule in classification_rules
+    }
+    for path, rule in rules_by_path.items():
+        contexts = contexts_by_path.get(path, [])
+        levels = levels_by_path.get(path, [])
+        rule = rules_by_path.get(path)
+        if not rule:
+            continue
+
+        if contexts:
+            merged_context = _join_unique_texts(
+                [rule.get("classification_context", "")] + contexts
+            )
+            rule["classification_context"] = merged_context
+        else:
+            merged_context = rule.get("classification_context", "")
+
+        if levels and not rule.get("recommended_level"):
+            rule["recommended_level"] = _max_security_level(levels)
+
+        rule["match_terms"] = _build_rule_match_terms(
+            classification_parts=rule.get("classification_parts", []),
+            description=rule.get("classification_description", ""),
+            context=merged_context,
+        )
+
+    _prune_common_match_terms(classification_rules)
+
+
+def _ai_classification_path(row):
+    for column in AI_PATH_COLUMNS:
+        value = _normalize_cell(row.get(column))
+        if value:
+            return _normalize_classification_path(value)
+
+    parts = _ai_classification_parts(row)
+    if not parts:
+        return ""
+
+    return " / ".join(parts)
+
+
+def _normalize_classification_path(value):
+    parts = [
+        part.strip()
+        for part in re.split(r"\s*/\s*", _normalize_cell(value))
+        if part.strip()
+    ]
+    return " / ".join(parts)
+
+
+def _ai_classification_parts(row):
+    path = _first_row_value(row, AI_PATH_COLUMNS)
+    if path:
+        return [
+            part.strip()
+            for part in re.split(r"\s*/\s*", path)
+            if part.strip()
+        ]
+
+    parts = [_normalize_cell(row.get(column)) for column in AI_SPLIT_PATH_COLUMNS]
+    parts = [part for part in parts if part]
+    if parts:
+        return parts
+
+    parts = [_normalize_cell(row.get(column)) for column in AI_HUMAN_SPLIT_PATH_COLUMNS]
+    return [part for part in parts if part]
+
+
+def _first_row_value(row, columns):
+    for column in columns:
+        value = _normalize_cell(row.get(column))
+        if value:
+            return value
+
+    return ""
+
+
+def _build_ai_rule_context(row):
+    values = [_normalize_cell(row.get(column)) for column in AI_CONTEXT_TEXT_COLUMNS]
+    return _join_unique_texts(values)
+
+
+def _join_unique_texts(values):
+    seen = set()
+    selected = []
+    for value in values:
+        value = _normalize_cell(value)
+        if not value:
+            continue
+
+        normalized_value = _normalize_for_match(value)
+        if normalized_value in seen:
+            continue
+
+        seen.add(normalized_value)
+        selected.append(value)
+
+    return "；".join(selected)
 
 
 def _build_level_rules(df):
@@ -413,6 +910,49 @@ def _build_level_rules(df):
         }
 
     return level_rules
+
+
+def _default_level_rules():
+    return {
+        f"{index}级": _default_level_rule(f"{index}级")
+        for index in range(1, 9)
+    }
+
+
+def _default_level_rule(security_level):
+    security_level = _normalize_security_level(security_level)
+    return {
+        "security_level": security_level,
+        "level_name": f"一般数据{security_level}" if security_level else "",
+        "sharing_policy": "",
+        "open_policy": "",
+    }
+
+
+def _normalize_security_level(value):
+    normalized_value = _normalize_cell(value)
+    if not normalized_value:
+        return ""
+
+    match = re.search(r"([1-8])\s*级", normalized_value)
+    if match:
+        return f"{match.group(1)}级"
+
+    return normalized_value
+
+
+def _max_security_level(levels):
+    normalized_levels = [_normalize_security_level(level) for level in levels]
+    ranked_levels = []
+    for level in normalized_levels:
+        match = re.search(r"([1-8])级", level)
+        if match:
+            ranked_levels.append((int(match.group(1)), level))
+
+    if ranked_levels:
+        return max(ranked_levels)[1]
+
+    return normalized_levels[0] if normalized_levels else ""
 
 
 def _score_rule(source_text, rule):
@@ -502,6 +1042,77 @@ def _with_candidate_score(rule, score, rank):
     rule["program_match_score"] = round(score, 2)
     rule["candidate_rank"] = rank
     return rule
+
+
+def _rerank_candidate_rules(candidate_rules):
+    reranked_rules = []
+    for rank, rule in enumerate(candidate_rules, start=1):
+        candidate = _copy_candidate_rule(rule)
+        candidate["candidate_rank"] = rank
+        reranked_rules.append(candidate)
+
+    return reranked_rules
+
+
+def _should_use_table_profile_candidates(column_info, candidate_rules):
+    if not candidate_rules:
+        return True
+
+    if _has_strong_field_candidate_evidence(column_info, candidate_rules):
+        return False
+
+    top_score = float(candidate_rules[0].get("program_match_score") or 0)
+    if top_score < LOW_RECALL_TOP_SCORE:
+        return True
+
+    if len(candidate_rules) < LOW_RECALL_CANDIDATE_COUNT:
+        return True
+
+    if _is_ambiguous_column(column_info):
+        return True
+
+    if _is_attribute_only_semantic_field(column_info):
+        return True
+
+    if _is_low_information_generic_field(column_info):
+        return True
+
+    return False
+
+
+def _has_strong_field_candidate_evidence(column_info, candidate_rules):
+    if not candidate_rules:
+        return False
+
+    source_text = _build_column_search_text(column_info)
+    for candidate in candidate_rules[:3]:
+        score = float(candidate.get("program_match_score") or 0)
+        if score >= 8:
+            return True
+
+        if score >= 6 and _has_high_quality_term_match(source_text, candidate):
+            return True
+
+    return False
+
+
+def _table_profile_slot_count(column_info, candidate_rules, limit):
+    if not candidate_rules:
+        return min(5, limit)
+
+    if _is_low_information_generic_field(column_info):
+        return min(5, limit)
+
+    if _is_attribute_only_semantic_field(column_info):
+        return min(4, limit)
+
+    if _is_ambiguous_column(column_info):
+        return min(3, limit)
+
+    if len(candidate_rules) < LOW_RECALL_CANDIDATE_COUNT:
+        return min(3, limit)
+
+    return min(2, limit)
 
 
 def _final_candidate_min_score(column_info, rescored_candidates, limit):
@@ -782,7 +1393,13 @@ def _build_search_hint_keyword_bank(classification_rules, limit=160):
             for token in _extract_terms(leaf):
                 _add_keyword_bank_term(leaf_terms, token, 2)
 
-        for token in _extract_terms(rule.get("classification_description", "")):
+        rule_text = " ".join(
+            [
+                rule.get("classification_description", ""),
+                rule.get("classification_context", ""),
+            ]
+        )
+        for token in _extract_terms(rule_text):
             if not _is_search_hint_bank_term(token):
                 continue
 
@@ -1325,7 +1942,7 @@ def _is_low_semantic_technical_field(column_info):
     return bool(descriptions) and descriptions.issubset(technical_descriptions)
 
 
-def _build_rule_match_terms(classification_parts, description):
+def _build_rule_match_terms(classification_parts, description, context=""):
     terms = {}
     last_part_index = len(classification_parts) - 1
 
@@ -1337,6 +1954,9 @@ def _build_rule_match_terms(classification_parts, description):
 
     for token in _extract_terms(description):
         _add_match_term(terms, token, 4)
+
+    for token in _extract_terms(context):
+        _add_match_term(terms, token, 3)
 
     return [
         {"value": value, "score": score}

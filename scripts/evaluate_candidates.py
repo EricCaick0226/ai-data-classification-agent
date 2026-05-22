@@ -1,5 +1,6 @@
 import argparse
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -23,6 +24,7 @@ EXPECTED_COLUMNS = [
     "expected_review_required",
 ]
 SEARCH_HINTS_MODES = {"off", "always", "auto"}
+TABLE_CONTEXT_MODES = {"off", "auto"}
 
 
 def main():
@@ -44,6 +46,10 @@ def main():
         _term_match_weight,
         load_rule_catalog,
     )
+    from table_metadata import (
+        enrich_column_infos_with_table_metadata,
+        load_table_metadata,
+    )
 
     eval_df = _read_eval_input(args.input)
     eval_df = _slice_eval_input(
@@ -51,11 +57,17 @@ def main():
         offset=args.offset,
         limit=args.limit,
     )
-    rule_catalog = load_rule_catalog(args.rules)
+    rule_catalog = load_rule_catalog(args.rules, ai_rules_path=args.ai_rules)
 
     reset_metrics()
     eval_rows = list(eval_df.iterrows())
     column_infos = [_column_info(row) for _, row in eval_rows]
+    table_metadata_status = _prepare_table_metadata(
+        args.table_metadata,
+        column_infos,
+        load_table_metadata,
+        enrich_column_infos_with_table_metadata,
+    )
     search_hints_started_at = time.perf_counter()
     search_hints_status = rule_catalog.prepare_search_hints(
         column_infos,
@@ -63,6 +75,21 @@ def main():
     )
     search_hints_prepare_seconds = time.perf_counter() - search_hints_started_at
     _print_search_hints_status(search_hints_status, search_hints_prepare_seconds)
+    table_context_status = {"enabled": False}
+    table_context_prepare_seconds = 0.0
+    if args.table_context_mode != "off":
+        table_context_started_at = time.perf_counter()
+        table_context_status = rule_catalog.prepare_table_profiles(
+            column_infos,
+            candidate_limit=args.candidate_limit,
+        )
+        table_context_prepare_seconds = (
+            time.perf_counter() - table_context_started_at
+        )
+        _print_table_context_status(
+            table_context_status,
+            table_context_prepare_seconds,
+        )
     if args.show_search_hints or args.show_search_hints_raw:
         _print_search_hints_details(
             eval_rows=eval_rows,
@@ -84,15 +111,21 @@ def main():
             column_info,
             limit=args.candidate_limit,
         )
-        rows.append(_compare_candidates(row, candidates))
+        rows.append(_compare_candidates(row, column_info, candidates))
 
     result_df = pd.DataFrame(rows)
     summary = _build_summary(
         result_df=result_df,
         input_path=args.input,
         rules_path=args.rules,
+        ai_rules_path=args.ai_rules,
         candidate_limit=args.candidate_limit,
         search_hints_mode=args.search_hints_mode,
+        table_context_mode=args.table_context_mode,
+        table_context_status=table_context_status,
+        table_context_seconds=table_context_prepare_seconds,
+        table_metadata_path=args.table_metadata,
+        table_metadata_status=table_metadata_status,
         metrics=get_metrics(),
     )
     _print_summary(summary, result_df)
@@ -137,6 +170,14 @@ def parse_args():
         help="Rule Excel path.",
     )
     parser.add_argument(
+        "--ai-rules",
+        default=None,
+        help=(
+            "Optional AI-generated rule workbook with classification_rules and "
+            "rule_context sheets. With --rules, it only supplements matching paths."
+        ),
+    )
+    parser.add_argument(
         "--candidate-limit",
         type=int,
         default=20,
@@ -153,6 +194,20 @@ def parse_args():
         type=int,
         default=_env_int("SEARCH_HINTS_BATCH_SIZE", 3),
         help="How many search-hint columns to send in one request.",
+    )
+    parser.add_argument(
+        "--table-context-mode",
+        choices=sorted(TABLE_CONTEXT_MODES),
+        default="off",
+        help="Whether to add generic same-table candidate context.",
+    )
+    parser.add_argument(
+        "--table-metadata",
+        default=None,
+        help=(
+            "Optional CSV/XLSX with table_name, table_business_description, "
+            "subject_type, and business_domain columns."
+        ),
     )
     parser.add_argument(
         "--limit",
@@ -246,7 +301,25 @@ def _column_info(row):
     }
 
 
-def _compare_candidates(row, candidates):
+def _prepare_table_metadata(
+    table_metadata_path,
+    column_infos,
+    load_table_metadata,
+    enrich_column_infos_with_table_metadata,
+):
+    if not table_metadata_path:
+        return {"enabled": False}
+
+    metadata_by_table = load_table_metadata(table_metadata_path)
+    status = enrich_column_infos_with_table_metadata(
+        column_infos,
+        metadata_by_table,
+    )
+    _print_table_metadata_status(table_metadata_path, status)
+    return status
+
+
+def _compare_candidates(row, column_info, candidates):
     expected_path = _clean_value(row["expected_classification_path"])
     expected_review = _to_bool(row["expected_review_required"])
     candidate_paths = [
@@ -254,10 +327,13 @@ def _compare_candidates(row, candidates):
         for candidate in candidates
     ]
     candidate_rank = _candidate_rank(expected_path, candidate_paths)
+    resolvability = _field_resolvability(column_info, candidates)
 
     return {
         "table_name": _clean_value(row["table_name"]),
         "column_name": _clean_value(row["column_name"]),
+        "field_resolvability": resolvability["field_resolvability"],
+        "review_reason": resolvability["review_reason"],
         "expected_classification_path": expected_path,
         "expected_review_required": expected_review,
         "candidate_count": len(candidate_paths),
@@ -275,26 +351,47 @@ def _build_summary(
     result_df,
     input_path,
     rules_path,
+    ai_rules_path,
     candidate_limit,
     search_hints_mode,
+    table_context_mode,
+    table_context_status,
+    table_context_seconds,
+    table_metadata_path,
+    table_metadata_status,
     metrics,
 ):
     labeled_df = result_df[result_df["expected_classification_path"].astype(bool)]
     review_df = result_df[result_df["expected_review_required"]]
+    auto_df = result_df[result_df["field_resolvability"] == "auto"]
+    auto_labeled_df = auto_df[auto_df["expected_classification_path"].astype(bool)]
 
     return {
         "input": input_path,
         "rules": rules_path,
+        "ai_rules": ai_rules_path or "",
         "candidate_limit": candidate_limit,
         "search_hints_mode": search_hints_mode,
+        "table_metadata": table_metadata_path or "",
+        "table_metadata_tables": table_metadata_status.get("tables", 0),
+        "table_metadata_matched_tables": table_metadata_status.get("matched_tables", 0),
+        "table_metadata_matched_columns": table_metadata_status.get("matched_columns", 0),
+        "table_context_mode": table_context_mode,
+        "table_context_tables": table_context_status.get("profiled_tables", 0),
+        "table_context_seconds": round(table_context_seconds, 2),
         "search_hints_llm_calls": metrics.get("search_hints_llm_calls", 0),
         "search_hints_llm_seconds": round(metrics.get("search_hints_llm_seconds", 0), 2),
         "total": len(result_df),
         "labeled_total": len(labeled_df),
+        "auto_total": len(auto_df),
+        "review_recommended_total": int((result_df["field_resolvability"] == "review").sum()),
         "review_expected_total": len(review_df),
         "recall_at_5": _mean(labeled_df["recall_at_5"]),
         "recall_at_10": _mean(labeled_df["recall_at_10"]),
         "recall_at_20": _mean(labeled_df["recall_at_20"]),
+        "auto_recall_at_5": _mean(auto_labeled_df["recall_at_5"]),
+        "auto_recall_at_10": _mean(auto_labeled_df["recall_at_10"]),
+        "auto_recall_at_20": _mean(auto_labeled_df["recall_at_20"]),
         "review_candidate_empty_accuracy": _mean(review_df["review_candidate_empty_ok"]),
         "candidate_miss_count": int((labeled_df["candidate_rank"] == 0).sum()),
     }
@@ -304,16 +401,37 @@ def _print_summary(summary, result_df):
     print("Candidate Recall Summary")
     print(f"input: {summary['input']}")
     print(f"rules: {summary['rules']}")
+    if summary.get("ai_rules"):
+        print(f"ai_rules: {summary['ai_rules']}")
     print(f"candidate_limit: {summary['candidate_limit']}")
     print(f"search_hints_mode: {summary['search_hints_mode']}")
+    if summary.get("table_metadata"):
+        print(f"table_metadata: {summary['table_metadata']}")
+        print(f"table_metadata_tables: {summary['table_metadata_tables']}")
+        print(
+            "table_metadata_matched_tables: "
+            f"{summary['table_metadata_matched_tables']}"
+        )
+        print(
+            "table_metadata_matched_columns: "
+            f"{summary['table_metadata_matched_columns']}"
+        )
+    print(f"table_context_mode: {summary['table_context_mode']}")
+    print(f"table_context_tables: {summary['table_context_tables']}")
+    print(f"table_context_seconds: {summary['table_context_seconds']}")
     print(f"search_hints_llm_calls: {summary['search_hints_llm_calls']}")
     print(f"search_hints_llm_seconds: {summary['search_hints_llm_seconds']}")
     print(f"total: {summary['total']}")
     print(f"labeled_total: {summary['labeled_total']}")
+    print(f"auto_total: {summary['auto_total']}")
+    print(f"review_recommended_total: {summary['review_recommended_total']}")
     print(f"review_expected_total: {summary['review_expected_total']}")
     print(f"recall@5: {summary['recall_at_5']:.4f}")
     print(f"recall@10: {summary['recall_at_10']:.4f}")
     print(f"recall@20: {summary['recall_at_20']:.4f}")
+    print(f"auto_recall@5: {summary['auto_recall_at_5']:.4f}")
+    print(f"auto_recall@10: {summary['auto_recall_at_10']:.4f}")
+    print(f"auto_recall@20: {summary['auto_recall_at_20']:.4f}")
     print(
         "review_candidate_empty_accuracy: "
         f"{summary['review_candidate_empty_accuracy']:.4f}"
@@ -348,6 +466,32 @@ def _print_search_hints_status(status, elapsed_seconds):
         "[SearchHints] mode={mode} hint_columns={candidate_columns} "
         "batch_size={batch_size} batch_calls={batch_calls} "
         "elapsed={elapsed:.2f}s".format(elapsed=elapsed_seconds, **status),
+        flush=True,
+    )
+
+
+def _print_table_context_status(status, elapsed_seconds):
+    if not status.get("enabled"):
+        return
+
+    print(
+        "[TableContext] tables={tables} profiled_tables={profiled_tables} "
+        "elapsed={elapsed:.2f}s".format(elapsed=elapsed_seconds, **status),
+        flush=True,
+    )
+
+
+def _print_table_metadata_status(path, status):
+    if not status.get("enabled"):
+        print(f"[TableMetadata] path={path} loaded=0 matched_columns=0", flush=True)
+        return
+
+    print(
+        "[TableMetadata] "
+        f"path={path} "
+        f"tables={status.get('tables', 0)} "
+        f"matched_tables={status.get('matched_tables', 0)} "
+        f"matched_columns={status.get('matched_columns', 0)}",
         flush=True,
     )
 
@@ -721,6 +865,154 @@ def _candidate_rank(expected_path, candidate_paths):
 
 def _within_rank(rank, threshold):
     return bool(rank and rank <= threshold)
+
+
+def _field_resolvability(column_info, candidates):
+    reasons = []
+    if _is_low_information_field(column_info):
+        reasons.append("low_information_field")
+
+    if not candidates:
+        reasons.append("no_candidate")
+
+    if candidates and _candidate_signal_is_weak(candidates):
+        reasons.append("weak_candidate_signal")
+
+    if reasons:
+        return {
+            "field_resolvability": "review",
+            "review_reason": "|".join(reasons),
+        }
+
+    return {
+        "field_resolvability": "auto",
+        "review_reason": "",
+    }
+
+
+def _candidate_signal_is_weak(candidates):
+    top_score = _to_float(candidates[0].get("program_match_score"))
+    if top_score is None:
+        return False
+
+    if top_score < 2:
+        return True
+
+    if len(candidates) == 1 and top_score < 3:
+        return True
+
+    return False
+
+
+def _is_low_information_field(column_info):
+    labels = [
+        _clean_value(column_info.get("column_name")),
+        _last_label_part(column_info.get("column_description")),
+    ]
+    labels = [_normalize_for_diag(label) for label in labels if label]
+    if not labels:
+        return True
+
+    semantic_label = _normalize_for_diag(_last_label_part(column_info.get("column_description")))
+    if semantic_label and _has_specific_object_with_generic_suffix(semantic_label):
+        return False
+
+    useful_labels = [
+        label for label in labels
+        if not _is_generic_low_information_label(label)
+    ]
+    return not useful_labels
+
+
+def _has_specific_object_with_generic_suffix(label):
+    for suffix in _LOW_INFORMATION_LABELS | _GENERIC_LABELS:
+        if not label.endswith(suffix) or len(label) <= len(suffix) + 1:
+            continue
+
+        prefix = label[: -len(suffix)]
+        if prefix and not _is_generic_low_information_label(prefix):
+            return True
+
+    return False
+
+
+def _is_generic_low_information_label(label):
+    if not label:
+        return True
+
+    if label in _LOW_INFORMATION_LABELS | _GENERIC_LABELS:
+        return True
+
+    ascii_label = re.sub(r"[^a-z0-9_]", "", label)
+    if ascii_label and ascii_label in _LOW_INFORMATION_LABELS:
+        return True
+
+    return False
+
+
+def _last_label_part(value):
+    parts = [
+        part for part in re.split(r"[\s,，;；|/／、]+", str(value or "").strip())
+        if part.strip()
+    ]
+    if not parts:
+        return value
+
+    return parts[-1]
+
+
+def _normalize_for_diag(value):
+    return re.sub(r"\s+", "", str(value or "").strip().lower())
+
+
+def _to_float(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+_LOW_INFORMATION_LABELS = {
+    "id",
+    "no",
+    "code",
+    "date",
+    "time",
+    "status",
+    "type",
+    "flag",
+    "remark",
+    "remarks",
+    "back",
+    "back1",
+    "back2",
+    "back3",
+    "编号",
+    "代码",
+    "时间",
+    "日期",
+    "状态",
+    "类型",
+    "标志",
+    "标识",
+    "备注",
+    "说明",
+    "情况",
+    "原因",
+}
+
+
+_GENERIC_LABELS = {
+    "信息",
+    "数据",
+    "记录",
+    "内容",
+    "结果",
+    "名称",
+    "姓名",
+    "管理",
+    "业务",
+}
 
 
 def _mean(series):

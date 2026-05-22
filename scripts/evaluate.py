@@ -49,6 +49,7 @@ RESULT_COLUMNS = [
     "classifier_model",
 ]
 SEARCH_HINTS_MODES = {"off", "always", "auto"}
+TABLE_CONTEXT_MODES = {"off", "auto"}
 
 
 def main():
@@ -59,6 +60,10 @@ def main():
     from classifier import classify_column
     from llm_metrics import get_metrics, reset_metrics
     from rules import load_rule_catalog
+    from table_metadata import (
+        enrich_column_infos_with_table_metadata,
+        load_table_metadata,
+    )
 
     eval_df = _read_eval_input(args.input)
     eval_df = _slice_eval_input(
@@ -66,18 +71,33 @@ def main():
         offset=args.offset,
         limit=args.limit,
     )
-    rule_catalog = load_rule_catalog(args.rules)
+    rule_catalog = load_rule_catalog(args.rules, ai_rules_path=args.ai_rules)
 
     reset_metrics()
     started_at = time.perf_counter()
     eval_rows = list(eval_df.iterrows())
     column_infos = [_column_info(row) for _, row in eval_rows]
+    table_metadata_status = _prepare_table_metadata(
+        args.table_metadata,
+        column_infos,
+        load_table_metadata,
+        enrich_column_infos_with_table_metadata,
+        quiet=args.quiet,
+    )
     search_hints_status = rule_catalog.prepare_search_hints(
         column_infos,
         batch_size=args.search_hints_batch_size,
     )
     if not args.quiet:
         _print_search_hints_status(search_hints_status)
+    table_context_status = {"enabled": False}
+    table_context_seconds = 0.0
+    if args.table_context_mode != "off":
+        table_context_started_at = time.perf_counter()
+        table_context_status = rule_catalog.prepare_table_profiles(column_infos)
+        table_context_seconds = time.perf_counter() - table_context_started_at
+        if not args.quiet:
+            _print_table_context_status(table_context_status, table_context_seconds)
 
     results = _evaluate_rows(
         eval_rows=eval_rows,
@@ -95,9 +115,15 @@ def main():
         result_df=result_df,
         input_path=args.input,
         rules_path=args.rules,
+        ai_rules_path=args.ai_rules,
         elapsed_seconds=elapsed_seconds,
         metrics=metrics,
         search_hints_mode=args.search_hints_mode,
+        table_context_mode=args.table_context_mode,
+        table_context_status=table_context_status,
+        table_context_seconds=table_context_seconds,
+        table_metadata_path=args.table_metadata,
+        table_metadata_status=table_metadata_status,
         classifier_workers=args.classifier_workers,
     )
 
@@ -125,6 +151,14 @@ def parse_args():
         help="Rule Excel path.",
     )
     parser.add_argument(
+        "--ai-rules",
+        default=None,
+        help=(
+            "Optional AI-generated rule workbook with classification_rules and "
+            "rule_context sheets. With --rules, it only supplements matching paths."
+        ),
+    )
+    parser.add_argument(
         "--search-hints-mode",
         choices=sorted(SEARCH_HINTS_MODES),
         default="off",
@@ -135,6 +169,20 @@ def parse_args():
         type=int,
         default=_env_int("SEARCH_HINTS_BATCH_SIZE", 3),
         help="How many search-hint columns to send in one request.",
+    )
+    parser.add_argument(
+        "--table-context-mode",
+        choices=sorted(TABLE_CONTEXT_MODES),
+        default="off",
+        help="Whether to add generic same-table candidate context.",
+    )
+    parser.add_argument(
+        "--table-metadata",
+        default=None,
+        help=(
+            "Optional CSV/XLSX with table_name, table_business_description, "
+            "subject_type, and business_domain columns."
+        ),
     )
     parser.add_argument(
         "--classifier-workers",
@@ -208,6 +256,26 @@ def _column_info(row):
         column: _clean_value(row[column])
         for column in METADATA_COLUMNS
     }
+
+
+def _prepare_table_metadata(
+    table_metadata_path,
+    column_infos,
+    load_table_metadata,
+    enrich_column_infos_with_table_metadata,
+    quiet,
+):
+    if not table_metadata_path:
+        return {"enabled": False}
+
+    metadata_by_table = load_table_metadata(table_metadata_path)
+    status = enrich_column_infos_with_table_metadata(
+        column_infos,
+        metadata_by_table,
+    )
+    if not quiet:
+        _print_table_metadata_status(table_metadata_path, status)
+    return status
 
 
 def _evaluate_rows(
@@ -321,6 +389,32 @@ def _print_search_hints_status(status):
     )
 
 
+def _print_table_context_status(status, elapsed_seconds):
+    if not status.get("enabled"):
+        return
+
+    print(
+        "[TableContext] tables={tables} profiled_tables={profiled_tables} "
+        "elapsed={elapsed:.2f}s".format(elapsed=elapsed_seconds, **status),
+        flush=True,
+    )
+
+
+def _print_table_metadata_status(path, status):
+    if not status.get("enabled"):
+        print(f"[TableMetadata] path={path} loaded=0 matched_columns=0", flush=True)
+        return
+
+    print(
+        "[TableMetadata] "
+        f"path={path} "
+        f"tables={status.get('tables', 0)} "
+        f"matched_tables={status.get('matched_tables', 0)} "
+        f"matched_columns={status.get('matched_columns', 0)}",
+        flush=True,
+    )
+
+
 def _print_row_finish(compared, elapsed_seconds):
     status = "ok" if compared["all_ok"] else "mismatch"
     if compared["actual_review_required"]:
@@ -407,9 +501,15 @@ def _build_summary(
     result_df,
     input_path,
     rules_path,
+    ai_rules_path,
     elapsed_seconds,
     metrics,
     search_hints_mode,
+    table_context_mode,
+    table_context_status,
+    table_context_seconds,
+    table_metadata_path,
+    table_metadata_status,
     classifier_workers,
 ):
     total = len(result_df)
@@ -419,7 +519,15 @@ def _build_summary(
     return {
         "input": input_path,
         "rules": rules_path,
+        "ai_rules": ai_rules_path or "",
         "search_hints_mode": search_hints_mode,
+        "table_metadata": table_metadata_path or "",
+        "table_metadata_tables": table_metadata_status.get("tables", 0),
+        "table_metadata_matched_tables": table_metadata_status.get("matched_tables", 0),
+        "table_metadata_matched_columns": table_metadata_status.get("matched_columns", 0),
+        "table_context_mode": table_context_mode,
+        "table_context_tables": table_context_status.get("profiled_tables", 0),
+        "table_context_seconds": round(table_context_seconds, 2),
         "classifier_workers": classifier_workers,
         "total": total,
         "classified": classified,
@@ -441,7 +549,23 @@ def _print_summary(summary, result_df):
     print("Evaluation Summary")
     print(f"input: {summary['input']}")
     print(f"rules: {summary['rules']}")
+    if summary.get("ai_rules"):
+        print(f"ai_rules: {summary['ai_rules']}")
     print(f"search_hints_mode: {summary['search_hints_mode']}")
+    if summary.get("table_metadata"):
+        print(f"table_metadata: {summary['table_metadata']}")
+        print(f"table_metadata_tables: {summary['table_metadata_tables']}")
+        print(
+            "table_metadata_matched_tables: "
+            f"{summary['table_metadata_matched_tables']}"
+        )
+        print(
+            "table_metadata_matched_columns: "
+            f"{summary['table_metadata_matched_columns']}"
+        )
+    print(f"table_context_mode: {summary['table_context_mode']}")
+    print(f"table_context_tables: {summary['table_context_tables']}")
+    print(f"table_context_seconds: {summary['table_context_seconds']}")
     print(f"classifier_workers: {summary['classifier_workers']}")
     print(f"total: {summary['total']}")
     print(f"classified: {summary['classified']}")
