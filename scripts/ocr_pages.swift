@@ -7,6 +7,21 @@ struct PageOCR {
     let text: String
 }
 
+struct OCRLine: Codable {
+    let text: String
+    let confidence: Float
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+}
+
+struct OCRPage: Codable {
+    let image: String
+    let page: Int
+    let lines: [OCRLine]
+}
+
 func usage() {
     print("Usage: swift scripts/ocr_pages.swift <image_dir_or_file> <output_dir>")
 }
@@ -56,9 +71,9 @@ func cgImage(from url: URL) -> CGImage? {
     return image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
 }
 
-func recognizeText(in imageURL: URL) throws -> String {
+func recognizeText(in imageURL: URL) throws -> OCRPage {
     guard let image = cgImage(from: imageURL) else {
-        return ""
+        return OCRPage(image: imageURL.lastPathComponent, page: pageNumber(imageURL), lines: [])
     }
 
     let request = VNRecognizeTextRequest()
@@ -71,10 +86,37 @@ func recognizeText(in imageURL: URL) throws -> String {
     try handler.perform([request])
 
     let observations = request.results ?? []
-    let lines = observations.compactMap { observation in
-        observation.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines)
+    let lines = observations.compactMap { observation -> OCRLine? in
+        guard let candidate = observation.topCandidates(1).first else {
+            return nil
+        }
+
+        let text = candidate.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty {
+            return nil
+        }
+
+        let box = observation.boundingBox
+        return OCRLine(
+            text: text,
+            confidence: candidate.confidence,
+            x: box.minX,
+            y: 1.0 - box.maxY,
+            width: box.width,
+            height: box.height
+        )
     }
-    return lines.filter { !$0.isEmpty }.joined(separator: "\n")
+
+    return OCRPage(
+        image: imageURL.lastPathComponent,
+        page: pageNumber(imageURL),
+        lines: lines.sorted {
+            if abs($0.y - $1.y) > 0.005 {
+                return $0.y < $1.y
+            }
+            return $0.x < $1.x
+        }
+    )
 }
 
 let args = CommandLine.arguments
@@ -95,10 +137,18 @@ guard !files.isEmpty else {
 
 var combinedBlocks: [String] = []
 for file in files {
-    let text = try recognizeText(in: file)
+    let page = try recognizeText(in: file)
+    let text = page.lines.map { $0.text }.joined(separator: "\n")
     let outputName = file.deletingPathExtension().lastPathComponent + ".txt"
     let pageOutputURL = outputURL.appendingPathComponent(outputName)
     try text.write(to: pageOutputURL, atomically: true, encoding: .utf8)
+
+    let jsonName = file.deletingPathExtension().lastPathComponent + ".json"
+    let pageJSONURL = outputURL.appendingPathComponent(jsonName)
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    let jsonData = try encoder.encode(page)
+    try jsonData.write(to: pageJSONURL, options: .atomic)
 
     let header = "===== \(file.lastPathComponent) ====="
     combinedBlocks.append(header + "\n" + text)
