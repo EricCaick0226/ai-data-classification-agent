@@ -1,0 +1,7 @@
+hint_name,match_type,classification_path,score,insert_policy,column_regex,label_regex,notes
+time_fields,time,基础资源 / 卫生健康信息化 / 应用系统,3.1,append_replace,,,时间日期类字段作为经验候选
+identifier_fields,identifier,基础资源 / 卫生健康信息化 / 应用系统,1.2,append_only,,,ID主键编号类只做低置信追加不替换已有候选
+medical_staff_fields,regex,基础资源 / 服务范围与对象 / 医务人员 / 医务人员信息,3.1,append_replace,(^|_)(ZGYS|ZRYS|ZCYS|JKYS|GPYS|YS)(_|$)|(^|_)(CREATE|UPDATE)_(NAME|NO|CA)($|_)|YSXM|YSNO,医生|医师|创建人|更新人,医务人员姓名编号CA等字段
+patient_sensitive_fields,regex,基础资源 / 服务范围与对象 / 患者 / 患者敏感信息,3.1,append_replace,ZJHM|BRYDDH|BRGDDH|(^|_)(JZD|HJD|MBDZ)(_|$),证件号码|电话|地址,患者证件电话地址等敏感字段
+patient_basic_fields,regex,基础资源 / 服务范围与对象 / 患者 / 患者信息,3.1,append_replace,^(XM|XB|MZ|HY|WHCD|ZY)$,姓名|性别|民族|婚姻|文化程度|职业,患者基础属性字段
+institution_fields,regex,主题资源 / 电子病历数据库 / 基础字典 / 医疗机构信息表,3.1,append_replace,(^|_)(YLJG|ZGJG|ORG|JG)(_|$)|JGDM|JGMC,机构代码|机构名称|医疗机构,机构代码名称字段

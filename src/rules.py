@@ -6,6 +6,9 @@ import re
 
 import pandas as pd
 
+from hints.experience import load_experience_hints, matching_experience_hints
+from hints.insertion import merge_hint_candidates
+
 
 CLASSIFICATION_COLUMNS = [
     "一级分类",
@@ -194,6 +197,7 @@ class RuleCatalog:
     level_rules: dict[str, dict]
     search_hints_by_key: dict[str, list[str]] = field(default_factory=dict)
     table_profiles_by_name: dict[str, list[dict]] = field(default_factory=dict)
+    experience_hints: list[dict] = field(default_factory=list)
 
     def prepare_table_profiles(self, column_infos, candidate_limit=20):
         self.table_profiles_by_name = {}
@@ -233,6 +237,7 @@ class RuleCatalog:
                 column_info,
                 limit=candidate_limit,
                 use_table_profile=False,
+                use_experience_hints=False,
             )
             if not candidates:
                 continue
@@ -343,13 +348,17 @@ class RuleCatalog:
         column_info,
         limit=DEFAULT_CANDIDATE_LIMIT,
         use_table_profile=True,
+        use_experience_hints=True,
     ):
         if (
             _is_low_semantic_technical_field(column_info)
             or _is_attribute_only_semantic_field(column_info)
             or _is_low_information_generic_field(column_info)
         ):
-            return []
+            if not use_experience_hints:
+                return []
+
+            return self._experience_hint_candidates(column_info, limit)
 
         source_text = _build_column_search_text(column_info)
         scored_rules = _score_rules(source_text, self.classification_rules)
@@ -416,7 +425,56 @@ class RuleCatalog:
                 limit=limit,
             )
 
+        if use_experience_hints:
+            candidate_rules = self._merge_experience_hint_candidates(
+                column_info=column_info,
+                candidate_rules=candidate_rules,
+                limit=limit,
+            )
         return candidate_rules
+
+    def _experience_hint_candidates(self, column_info, limit):
+        candidates = []
+        for hint in matching_experience_hints(column_info, self.experience_hints):
+            candidate = self._experience_hint_candidate(hint)
+            if candidate:
+                candidates.append(candidate)
+            if len(candidates) >= limit:
+                break
+
+        return _rerank_candidate_rules(candidates)
+
+    def _merge_experience_hint_candidates(self, column_info, candidate_rules, limit):
+        hints = matching_experience_hints(column_info, self.experience_hints)
+        if not hints:
+            return candidate_rules
+
+        hint_candidates = []
+        for hint in hints:
+            candidate = self._experience_hint_candidate(hint)
+            if not candidate:
+                continue
+
+            insert_policy = hint.get("insert_policy", "append_replace")
+            hint_candidates.append((candidate, insert_policy))
+
+        merged_candidates = merge_hint_candidates(
+            candidate_rules=candidate_rules,
+            hint_candidates=hint_candidates,
+            limit=limit,
+        )
+        return _rerank_candidate_rules(merged_candidates[:limit])
+
+    def _experience_hint_candidate(self, hint):
+        rule = self.get_rule_by_path(hint.get("classification_path", ""))
+        if not rule:
+            return None
+
+        candidate = _copy_candidate_rule(rule)
+        candidate["experience_hint_name"] = hint.get("hint_name", "")
+        candidate["experience_hint_type"] = hint.get("match_type", "")
+        candidate["program_match_score"] = round(float(hint.get("score") or 1.5), 2)
+        return candidate
 
     def _merge_table_profile_candidates(self, column_info, candidate_rules, limit):
         if not _should_use_table_profile_candidates(column_info, candidate_rules):
@@ -485,8 +543,11 @@ class RuleCatalog:
         return self.table_profiles_by_name.get(table_name, [])
 
 
-def load_rule_catalog(excel_path, ai_rules_path=None):
+def load_rule_catalog(excel_path, ai_rules_path=None, experience_hints_path=None):
     ai_rules_path = ai_rules_path or os.getenv("AI_RULES_PATH", "")
+    experience_hints_path = (
+        experience_hints_path or os.getenv("EXPERIENCE_HINTS_PATH", "")
+    )
     if ai_rules_path:
         classification_df = _read_template_sheet(
             excel_path,
@@ -527,6 +588,7 @@ def load_rule_catalog(excel_path, ai_rules_path=None):
     return RuleCatalog(
         classification_rules=classification_rules,
         level_rules=level_rules,
+        experience_hints=load_experience_hints(experience_hints_path),
     )
 
 
@@ -1346,7 +1408,7 @@ def _search_hints_mode():
 
 def _generate_search_hints(column_info, rule_keywords=None):
     try:
-        from llm_search_hints import generate_search_hints
+        from llm.search_hints import generate_search_hints
     except ImportError:
         return []
 
@@ -1361,7 +1423,7 @@ def _generate_search_hints(column_info, rule_keywords=None):
 
 def _generate_search_hints_batch(column_infos, rule_keywords=None):
     try:
-        from llm_search_hints import generate_search_hints_batch
+        from llm.search_hints import generate_search_hints_batch
     except ImportError:
         return {}
 

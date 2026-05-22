@@ -93,4 +93,4 @@ def _clean_value(value):
 
 
 if __name__ == "__main__":
-    print(read_column_metadata("data/sample_column_metadata.csv"))
+    print(read_column_metadata("data/examples/sample_column_metadata.csv"))

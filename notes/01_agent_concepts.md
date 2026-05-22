@@ -139,7 +139,7 @@ Tool 中文可以理解成“工具”。
 
 例如输入：
 
-`data/sample_users.csv`
+`data/examples/sample_users.csv`
 
 可能输出：
 
@@ -302,7 +302,7 @@ Agent 判断：
 
 Executor 执行：
 
-调用 `analyze_csv_tool("data/sample_users.csv")`
+调用 `analyze_csv_tool("data/examples/sample_users.csv")`
 
 Tool 返回：
 

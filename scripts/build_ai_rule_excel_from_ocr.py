@@ -8,7 +8,7 @@ import pandas as pd
 
 DEFAULT_RULES = Path("/Users/ericcai/Desktop/internfiles/分类分级标准.xlsx")
 DEFAULT_OCR_DIR = Path("/private/tmp/shanghai_ocr_full")
-DEFAULT_OUTPUT = Path("data/shanghai_ai_rules.xlsx")
+DEFAULT_OUTPUT = Path("data/rules/shanghai_ai_rules.xlsx")
 
 CLASSIFICATION_COLUMNS = [
     "一级分类",

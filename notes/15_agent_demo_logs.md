@@ -49,7 +49,7 @@ Agent 汇总并输出 Structured Output
 例如：
 
 ```text
-[Agent] 收到任务：请分析 data/sample_users.csv，并对每个字段做数据分类分级。
+[Agent] 收到任务：请分析 data/examples/sample_users.csv，并对每个字段做数据分类分级。
 [Agent] 判断任务类型：csv_data_classification
 [Executor] Calling tool: analyze_csv
 [Executor] Tool analyze_csv finished successfully.

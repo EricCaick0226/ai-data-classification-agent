@@ -65,7 +65,7 @@ def parse_args():
     )
     parser.add_argument(
         "--output",
-        default="data/ai_rules_template.xlsx",
+        default="data/rules/ai_rules_template.xlsx",
         help="Path to write the AI rule Excel template.",
     )
     return parser.parse_args()

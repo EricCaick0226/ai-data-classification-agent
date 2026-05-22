@@ -1,7 +1,7 @@
 import time
 
-from llm_metrics import increment_metric
-from llm_classifier import classify_column_with_llm, select_visible_candidate_rules
+from llm.metrics import increment_metric
+from llm.classifier import classify_column_with_llm, select_visible_candidate_rules
 
 
 CONFIDENCE_THRESHOLD = 0.7

@@ -5,8 +5,8 @@ import pandas as pd
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_INPUT = PROJECT_ROOT / "data" / "上海医院.csv"
-DEFAULT_OUTPUT = PROJECT_ROOT / "data" / "shanghai_hospital_eval.csv"
+DEFAULT_INPUT = PROJECT_ROOT / "data" / "shanghai" / "上海医院.csv"
+DEFAULT_OUTPUT = PROJECT_ROOT / "data" / "shanghai" / "shanghai_hospital_eval.csv"
 
 METADATA_COLUMNS = [
     "table_name",

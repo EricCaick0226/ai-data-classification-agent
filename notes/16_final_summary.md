@@ -37,7 +37,7 @@ python src/agent_demo.py
 示例输入：
 
 ```text
-请分析 data/sample_users.csv，并对每个字段做数据分类分级。
+请分析 data/examples/sample_users.csv，并对每个字段做数据分类分级。
 ```
 
 运行后，项目会输出：

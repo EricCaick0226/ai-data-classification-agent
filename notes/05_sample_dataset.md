@@ -4,7 +4,7 @@
 
 今天的目标是创建一个假的样例 CSV 文件：
 
-`data/sample_users.csv`
+`data/examples/sample_users.csv`
 
 这个文件后面会作为 AI Agent Demo 的测试输入，用来测试字段分析、数据分类分级、缺失值统计和报告生成。
 
@@ -24,7 +24,7 @@
 后面的项目流程会是：
 
 ```text
-data/sample_users.csv
+data/examples/sample_users.csv
         ↓
 analyze_csv
         ↓

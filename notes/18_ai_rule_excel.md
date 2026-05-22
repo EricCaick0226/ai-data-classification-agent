@@ -58,7 +58,7 @@ Use only the AI workbook:
 
 ```bash
 python3 scripts/evaluate_candidates.py \
-  --input data/shanghai_hospital_eval_rule_levels.csv \
+  --input data/shanghai/shanghai_hospital_eval_rule_levels.csv \
   --rules path/to/ai_rules.xlsx \
   --limit 20 \
   --candidate-limit 20 \
@@ -69,7 +69,7 @@ Use human Excel plus AI workbook:
 
 ```bash
 python3 scripts/evaluate_candidates.py \
-  --input data/shanghai_hospital_eval_rule_levels.csv \
+  --input data/shanghai/shanghai_hospital_eval_rule_levels.csv \
   --rules /Users/ericcai/Desktop/internfiles/分类分级标准.xlsx \
   --ai-rules path/to/ai_rules.xlsx \
   --limit 20 \

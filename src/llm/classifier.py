@@ -4,7 +4,7 @@ import re
 import time
 from threading import Lock
 
-from llm_metrics import add_metric, increment_metric
+from llm.metrics import add_metric, increment_metric
 
 
 def _env_int(name, default, minimum=None):

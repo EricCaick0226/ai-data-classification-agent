@@ -86,7 +86,7 @@ pip install -r requirements.txt
 
 ```bash
 python agent_demo.py \
-  --input data/sample_column_metadata.csv \
+  --input data/examples/sample_column_metadata.csv \
   --rules /path/to/分类分级标准.xlsx \
   --output reports/classification_report.md
 ```

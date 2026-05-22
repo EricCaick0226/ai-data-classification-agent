@@ -10,7 +10,7 @@ import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = PROJECT_ROOT / "src"
-DEFAULT_INPUT = PROJECT_ROOT / "data" / "eval_column_metadata.csv"
+DEFAULT_INPUT = PROJECT_ROOT / "data" / "examples" / "eval_column_metadata.csv"
 DEFAULT_RULES = Path("/Users/ericcai/Desktop/internfiles/分类分级标准.xlsx")
 METADATA_COLUMNS = [
     "table_name",
@@ -34,7 +34,7 @@ def main():
         os.environ["SEARCH_HINTS_DEBUG_RAW"] = "1"
     sys.path.insert(0, str(SRC_DIR))
 
-    from llm_metrics import get_metrics, reset_metrics
+    from llm.metrics import get_metrics, reset_metrics
     from rules import (
         WIDE_MIN_CANDIDATE_SCORE,
         _build_column_search_text,
@@ -46,7 +46,7 @@ def main():
         _term_match_weight,
         load_rule_catalog,
     )
-    from table_metadata import (
+    from hints.table_metadata import (
         enrich_column_infos_with_table_metadata,
         load_table_metadata,
     )
@@ -57,7 +57,11 @@ def main():
         offset=args.offset,
         limit=args.limit,
     )
-    rule_catalog = load_rule_catalog(args.rules, ai_rules_path=args.ai_rules)
+    rule_catalog = load_rule_catalog(
+        args.rules,
+        ai_rules_path=args.ai_rules,
+        experience_hints_path=args.experience_hints,
+    )
 
     reset_metrics()
     eval_rows = list(eval_df.iterrows())
@@ -126,6 +130,8 @@ def main():
         table_context_seconds=table_context_prepare_seconds,
         table_metadata_path=args.table_metadata,
         table_metadata_status=table_metadata_status,
+        experience_hints_path=args.experience_hints,
+        experience_hints_count=len(rule_catalog.experience_hints),
         metrics=get_metrics(),
     )
     _print_summary(summary, result_df)
@@ -207,6 +213,14 @@ def parse_args():
         help=(
             "Optional CSV/XLSX with table_name, table_business_description, "
             "subject_type, and business_domain columns."
+        ),
+    )
+    parser.add_argument(
+        "--experience-hints",
+        default=None,
+        help=(
+            "Optional CSV/XLSX with configurable experience hints for low-semantics "
+            "fields such as time/date/id columns."
         ),
     )
     parser.add_argument(
@@ -359,6 +373,8 @@ def _build_summary(
     table_context_seconds,
     table_metadata_path,
     table_metadata_status,
+    experience_hints_path,
+    experience_hints_count,
     metrics,
 ):
     labeled_df = result_df[result_df["expected_classification_path"].astype(bool)]
@@ -376,6 +392,8 @@ def _build_summary(
         "table_metadata_tables": table_metadata_status.get("tables", 0),
         "table_metadata_matched_tables": table_metadata_status.get("matched_tables", 0),
         "table_metadata_matched_columns": table_metadata_status.get("matched_columns", 0),
+        "experience_hints": experience_hints_path or "",
+        "experience_hints_count": experience_hints_count,
         "table_context_mode": table_context_mode,
         "table_context_tables": table_context_status.get("profiled_tables", 0),
         "table_context_seconds": round(table_context_seconds, 2),
@@ -416,6 +434,9 @@ def _print_summary(summary, result_df):
             "table_metadata_matched_columns: "
             f"{summary['table_metadata_matched_columns']}"
         )
+    if summary.get("experience_hints"):
+        print(f"experience_hints: {summary['experience_hints']}")
+        print(f"experience_hints_count: {summary['experience_hints_count']}")
     print(f"table_context_mode: {summary['table_context_mode']}")
     print(f"table_context_tables: {summary['table_context_tables']}")
     print(f"table_context_seconds: {summary['table_context_seconds']}")

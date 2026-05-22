@@ -8,7 +8,7 @@ from agent_executor import execute_tool
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_INPUT = PROJECT_ROOT / "data" / "sample_column_metadata.csv"
+DEFAULT_INPUT = PROJECT_ROOT / "data" / "examples" / "sample_column_metadata.csv"
 DEFAULT_RULES = Path("/Users/ericcai/Desktop/internfiles/分类分级标准.xlsx")
 DEFAULT_OUTPUT = PROJECT_ROOT / "reports" / "classification_report.md"
 
