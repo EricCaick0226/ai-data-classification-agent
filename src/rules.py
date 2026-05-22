@@ -540,7 +540,7 @@ def _select_ai_sheet(xls, preferred_sheet_name):
         return preferred_sheet_name
 
     for sheet_name in xls.sheet_names:
-        raw_df = pd.read_excel(xls.io, sheet_name=sheet_name, header=None)
+        raw_df = pd.read_excel(xls, sheet_name=sheet_name, header=None)
         if _find_ai_header_index(raw_df) is not None:
             return sheet_name
 
