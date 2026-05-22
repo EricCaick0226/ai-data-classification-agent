@@ -1,5 +1,6 @@
 import argparse
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -283,15 +284,19 @@ def _column_info(row):
 def _compare_candidates(row, candidates):
     expected_path = _clean_value(row["expected_classification_path"])
     expected_review = _to_bool(row["expected_review_required"])
+    column_info = _column_info(row)
     candidate_paths = [
         candidate["classification_path"]
         for candidate in candidates
     ]
     candidate_rank = _candidate_rank(expected_path, candidate_paths)
+    resolvability = _field_resolvability(column_info, candidates)
 
     return {
         "table_name": _clean_value(row["table_name"]),
         "column_name": _clean_value(row["column_name"]),
+        "field_resolvability": resolvability["field_resolvability"],
+        "review_reason": resolvability["review_reason"],
         "expected_classification_path": expected_path,
         "expected_review_required": expected_review,
         "candidate_count": len(candidate_paths),
@@ -319,6 +324,8 @@ def _build_summary(
 ):
     labeled_df = result_df[result_df["expected_classification_path"].astype(bool)]
     review_df = result_df[result_df["expected_review_required"]]
+    auto_df = result_df[result_df["field_resolvability"] == "auto"]
+    auto_labeled_df = auto_df[auto_df["expected_classification_path"].astype(bool)]
 
     return {
         "input": input_path,
@@ -333,10 +340,15 @@ def _build_summary(
         "search_hints_llm_seconds": round(metrics.get("search_hints_llm_seconds", 0), 2),
         "total": len(result_df),
         "labeled_total": len(labeled_df),
+        "auto_total": len(auto_df),
+        "review_recommended_total": int((result_df["field_resolvability"] == "review").sum()),
         "review_expected_total": len(review_df),
         "recall_at_5": _mean(labeled_df["recall_at_5"]),
         "recall_at_10": _mean(labeled_df["recall_at_10"]),
         "recall_at_20": _mean(labeled_df["recall_at_20"]),
+        "auto_recall_at_5": _mean(auto_labeled_df["recall_at_5"]),
+        "auto_recall_at_10": _mean(auto_labeled_df["recall_at_10"]),
+        "auto_recall_at_20": _mean(auto_labeled_df["recall_at_20"]),
         "review_candidate_empty_accuracy": _mean(review_df["review_candidate_empty_ok"]),
         "candidate_miss_count": int((labeled_df["candidate_rank"] == 0).sum()),
     }
@@ -357,10 +369,15 @@ def _print_summary(summary, result_df):
     print(f"search_hints_llm_seconds: {summary['search_hints_llm_seconds']}")
     print(f"total: {summary['total']}")
     print(f"labeled_total: {summary['labeled_total']}")
+    print(f"auto_total: {summary['auto_total']}")
+    print(f"review_recommended_total: {summary['review_recommended_total']}")
     print(f"review_expected_total: {summary['review_expected_total']}")
     print(f"recall@5: {summary['recall_at_5']:.4f}")
     print(f"recall@10: {summary['recall_at_10']:.4f}")
     print(f"recall@20: {summary['recall_at_20']:.4f}")
+    print(f"auto_recall@5: {summary['auto_recall_at_5']:.4f}")
+    print(f"auto_recall@10: {summary['auto_recall_at_10']:.4f}")
+    print(f"auto_recall@20: {summary['auto_recall_at_20']:.4f}")
     print(
         "review_candidate_empty_accuracy: "
         f"{summary['review_candidate_empty_accuracy']:.4f}"
@@ -779,6 +796,154 @@ def _candidate_rank(expected_path, candidate_paths):
 
 def _within_rank(rank, threshold):
     return bool(rank and rank <= threshold)
+
+
+def _field_resolvability(column_info, candidates):
+    reasons = []
+    if _is_low_information_field(column_info):
+        reasons.append("low_information_field")
+
+    if not candidates:
+        reasons.append("no_candidate")
+
+    if candidates and _candidate_signal_is_weak(candidates):
+        reasons.append("weak_candidate_signal")
+
+    if reasons:
+        return {
+            "field_resolvability": "review",
+            "review_reason": "|".join(reasons),
+        }
+
+    return {
+        "field_resolvability": "auto",
+        "review_reason": "",
+    }
+
+
+def _candidate_signal_is_weak(candidates):
+    top_score = _to_float(candidates[0].get("program_match_score"))
+    if top_score is None:
+        return False
+
+    if top_score < 2:
+        return True
+
+    if len(candidates) == 1 and top_score < 3:
+        return True
+
+    return False
+
+
+def _is_low_information_field(column_info):
+    labels = [
+        _clean_value(column_info.get("column_name")),
+        _last_label_part(column_info.get("column_description")),
+    ]
+    labels = [_normalize_for_diag(label) for label in labels if label]
+    if not labels:
+        return True
+
+    semantic_label = _normalize_for_diag(_last_label_part(column_info.get("column_description")))
+    if semantic_label and _has_specific_object_with_generic_suffix(semantic_label):
+        return False
+
+    useful_labels = [
+        label for label in labels
+        if not _is_generic_low_information_label(label)
+    ]
+    return not useful_labels
+
+
+def _has_specific_object_with_generic_suffix(label):
+    for suffix in _LOW_INFORMATION_LABELS | _GENERIC_LABELS:
+        if not label.endswith(suffix) or len(label) <= len(suffix) + 1:
+            continue
+
+        prefix = label[: -len(suffix)]
+        if prefix and not _is_generic_low_information_label(prefix):
+            return True
+
+    return False
+
+
+def _is_generic_low_information_label(label):
+    if not label:
+        return True
+
+    if label in _LOW_INFORMATION_LABELS | _GENERIC_LABELS:
+        return True
+
+    ascii_label = re.sub(r"[^a-z0-9_]", "", label)
+    if ascii_label and ascii_label in _LOW_INFORMATION_LABELS:
+        return True
+
+    return False
+
+
+def _last_label_part(value):
+    parts = [
+        part for part in re.split(r"[\s,，;；|/／、]+", str(value or "").strip())
+        if part.strip()
+    ]
+    if not parts:
+        return value
+
+    return parts[-1]
+
+
+def _normalize_for_diag(value):
+    return re.sub(r"\s+", "", str(value or "").strip().lower())
+
+
+def _to_float(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+_LOW_INFORMATION_LABELS = {
+    "id",
+    "no",
+    "code",
+    "date",
+    "time",
+    "status",
+    "type",
+    "flag",
+    "remark",
+    "remarks",
+    "back",
+    "back1",
+    "back2",
+    "back3",
+    "编号",
+    "代码",
+    "时间",
+    "日期",
+    "状态",
+    "类型",
+    "标志",
+    "标识",
+    "备注",
+    "说明",
+    "情况",
+    "原因",
+}
+
+
+_GENERIC_LABELS = {
+    "信息",
+    "数据",
+    "记录",
+    "内容",
+    "结果",
+    "名称",
+    "姓名",
+    "管理",
+    "业务",
+}
 
 
 def _mean(series):
