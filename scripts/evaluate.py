@@ -49,6 +49,7 @@ RESULT_COLUMNS = [
     "classifier_model",
 ]
 SEARCH_HINTS_MODES = {"off", "always", "auto"}
+TABLE_CONTEXT_MODES = {"off", "auto"}
 
 
 def main():
@@ -78,6 +79,14 @@ def main():
     )
     if not args.quiet:
         _print_search_hints_status(search_hints_status)
+    table_context_status = {"enabled": False}
+    table_context_seconds = 0.0
+    if args.table_context_mode != "off":
+        table_context_started_at = time.perf_counter()
+        table_context_status = rule_catalog.prepare_table_profiles(column_infos)
+        table_context_seconds = time.perf_counter() - table_context_started_at
+        if not args.quiet:
+            _print_table_context_status(table_context_status, table_context_seconds)
 
     results = _evaluate_rows(
         eval_rows=eval_rows,
@@ -99,6 +108,9 @@ def main():
         elapsed_seconds=elapsed_seconds,
         metrics=metrics,
         search_hints_mode=args.search_hints_mode,
+        table_context_mode=args.table_context_mode,
+        table_context_status=table_context_status,
+        table_context_seconds=table_context_seconds,
         classifier_workers=args.classifier_workers,
     )
 
@@ -144,6 +156,12 @@ def parse_args():
         type=int,
         default=_env_int("SEARCH_HINTS_BATCH_SIZE", 3),
         help="How many search-hint columns to send in one request.",
+    )
+    parser.add_argument(
+        "--table-context-mode",
+        choices=sorted(TABLE_CONTEXT_MODES),
+        default="off",
+        help="Whether to add generic same-table candidate context.",
     )
     parser.add_argument(
         "--classifier-workers",
@@ -330,6 +348,17 @@ def _print_search_hints_status(status):
     )
 
 
+def _print_table_context_status(status, elapsed_seconds):
+    if not status.get("enabled"):
+        return
+
+    print(
+        "[TableContext] tables={tables} profiled_tables={profiled_tables} "
+        "elapsed={elapsed:.2f}s".format(elapsed=elapsed_seconds, **status),
+        flush=True,
+    )
+
+
 def _print_row_finish(compared, elapsed_seconds):
     status = "ok" if compared["all_ok"] else "mismatch"
     if compared["actual_review_required"]:
@@ -420,6 +449,9 @@ def _build_summary(
     elapsed_seconds,
     metrics,
     search_hints_mode,
+    table_context_mode,
+    table_context_status,
+    table_context_seconds,
     classifier_workers,
 ):
     total = len(result_df)
@@ -431,6 +463,9 @@ def _build_summary(
         "rules": rules_path,
         "ai_rules": ai_rules_path or "",
         "search_hints_mode": search_hints_mode,
+        "table_context_mode": table_context_mode,
+        "table_context_tables": table_context_status.get("profiled_tables", 0),
+        "table_context_seconds": round(table_context_seconds, 2),
         "classifier_workers": classifier_workers,
         "total": total,
         "classified": classified,
@@ -455,6 +490,9 @@ def _print_summary(summary, result_df):
     if summary.get("ai_rules"):
         print(f"ai_rules: {summary['ai_rules']}")
     print(f"search_hints_mode: {summary['search_hints_mode']}")
+    print(f"table_context_mode: {summary['table_context_mode']}")
+    print(f"table_context_tables: {summary['table_context_tables']}")
+    print(f"table_context_seconds: {summary['table_context_seconds']}")
     print(f"classifier_workers: {summary['classifier_workers']}")
     print(f"total: {summary['total']}")
     print(f"classified: {summary['classified']}")

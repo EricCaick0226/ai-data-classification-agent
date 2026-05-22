@@ -23,6 +23,7 @@ EXPECTED_COLUMNS = [
     "expected_review_required",
 ]
 SEARCH_HINTS_MODES = {"off", "always", "auto"}
+TABLE_CONTEXT_MODES = {"off", "auto"}
 
 
 def main():
@@ -63,6 +64,21 @@ def main():
     )
     search_hints_prepare_seconds = time.perf_counter() - search_hints_started_at
     _print_search_hints_status(search_hints_status, search_hints_prepare_seconds)
+    table_context_status = {"enabled": False}
+    table_context_prepare_seconds = 0.0
+    if args.table_context_mode != "off":
+        table_context_started_at = time.perf_counter()
+        table_context_status = rule_catalog.prepare_table_profiles(
+            column_infos,
+            candidate_limit=args.candidate_limit,
+        )
+        table_context_prepare_seconds = (
+            time.perf_counter() - table_context_started_at
+        )
+        _print_table_context_status(
+            table_context_status,
+            table_context_prepare_seconds,
+        )
     if args.show_search_hints or args.show_search_hints_raw:
         _print_search_hints_details(
             eval_rows=eval_rows,
@@ -94,6 +110,9 @@ def main():
         ai_rules_path=args.ai_rules,
         candidate_limit=args.candidate_limit,
         search_hints_mode=args.search_hints_mode,
+        table_context_mode=args.table_context_mode,
+        table_context_status=table_context_status,
+        table_context_seconds=table_context_prepare_seconds,
         metrics=get_metrics(),
     )
     _print_summary(summary, result_df)
@@ -162,6 +181,12 @@ def parse_args():
         type=int,
         default=_env_int("SEARCH_HINTS_BATCH_SIZE", 3),
         help="How many search-hint columns to send in one request.",
+    )
+    parser.add_argument(
+        "--table-context-mode",
+        choices=sorted(TABLE_CONTEXT_MODES),
+        default="off",
+        help="Whether to add generic same-table candidate context.",
     )
     parser.add_argument(
         "--limit",
@@ -287,6 +312,9 @@ def _build_summary(
     ai_rules_path,
     candidate_limit,
     search_hints_mode,
+    table_context_mode,
+    table_context_status,
+    table_context_seconds,
     metrics,
 ):
     labeled_df = result_df[result_df["expected_classification_path"].astype(bool)]
@@ -298,6 +326,9 @@ def _build_summary(
         "ai_rules": ai_rules_path or "",
         "candidate_limit": candidate_limit,
         "search_hints_mode": search_hints_mode,
+        "table_context_mode": table_context_mode,
+        "table_context_tables": table_context_status.get("profiled_tables", 0),
+        "table_context_seconds": round(table_context_seconds, 2),
         "search_hints_llm_calls": metrics.get("search_hints_llm_calls", 0),
         "search_hints_llm_seconds": round(metrics.get("search_hints_llm_seconds", 0), 2),
         "total": len(result_df),
@@ -319,6 +350,9 @@ def _print_summary(summary, result_df):
         print(f"ai_rules: {summary['ai_rules']}")
     print(f"candidate_limit: {summary['candidate_limit']}")
     print(f"search_hints_mode: {summary['search_hints_mode']}")
+    print(f"table_context_mode: {summary['table_context_mode']}")
+    print(f"table_context_tables: {summary['table_context_tables']}")
+    print(f"table_context_seconds: {summary['table_context_seconds']}")
     print(f"search_hints_llm_calls: {summary['search_hints_llm_calls']}")
     print(f"search_hints_llm_seconds: {summary['search_hints_llm_seconds']}")
     print(f"total: {summary['total']}")
@@ -360,6 +394,17 @@ def _print_search_hints_status(status, elapsed_seconds):
     print(
         "[SearchHints] mode={mode} hint_columns={candidate_columns} "
         "batch_size={batch_size} batch_calls={batch_calls} "
+        "elapsed={elapsed:.2f}s".format(elapsed=elapsed_seconds, **status),
+        flush=True,
+    )
+
+
+def _print_table_context_status(status, elapsed_seconds):
+    if not status.get("enabled"):
+        return
+
+    print(
+        "[TableContext] tables={tables} profiled_tables={profiled_tables} "
         "elapsed={elapsed:.2f}s".format(elapsed=elapsed_seconds, **status),
         flush=True,
     )

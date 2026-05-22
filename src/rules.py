@@ -190,6 +190,96 @@ class RuleCatalog:
     classification_rules: list[dict]
     level_rules: dict[str, dict]
     search_hints_by_key: dict[str, list[str]] = field(default_factory=dict)
+    table_profiles_by_name: dict[str, list[dict]] = field(default_factory=dict)
+
+    def prepare_table_profiles(self, column_infos, candidate_limit=20):
+        self.table_profiles_by_name = {}
+        grouped_columns = {}
+        for column_info in column_infos:
+            table_name = _normalize_cell(column_info.get("table_name"))
+            if not table_name:
+                continue
+
+            grouped_columns.setdefault(table_name, []).append(column_info)
+
+        status = {
+            "enabled": bool(grouped_columns),
+            "tables": len(grouped_columns),
+            "profiled_tables": 0,
+        }
+        for table_name, table_columns in grouped_columns.items():
+            profile = self._build_table_profile(
+                table_columns=table_columns,
+                candidate_limit=candidate_limit,
+            )
+            if not profile:
+                continue
+
+            self.table_profiles_by_name[table_name] = profile
+            status["profiled_tables"] += 1
+
+        return status
+
+    def _build_table_profile(self, table_columns, candidate_limit):
+        candidate_limit = _positive_int(candidate_limit, DEFAULT_CANDIDATE_LIMIT)
+        path_scores = {}
+        path_support = {}
+        path_best_rule = {}
+        for column_info in table_columns:
+            candidates = self.get_candidate_rules(
+                column_info,
+                limit=candidate_limit,
+                use_table_profile=False,
+            )
+            if not candidates:
+                continue
+
+            for candidate in candidates[:5]:
+                rank = int(candidate.get("candidate_rank") or 0)
+                if rank <= 0:
+                    continue
+
+                path = candidate.get("classification_path", "")
+                if not path:
+                    continue
+
+                score = float(candidate.get("program_match_score") or 0)
+                contribution = max(0.5, 6 - rank) + min(score, 10) * 0.15
+                path_scores[path] = path_scores.get(path, 0) + contribution
+                path_support[path] = path_support.get(path, 0) + 1
+                path_best_rule.setdefault(path, candidate)
+
+        table_size = len(table_columns)
+        min_support = max(2, min(4, math.ceil(table_size * 0.08)))
+        profile = []
+        for path, score in path_scores.items():
+            support = path_support.get(path, 0)
+            if support < min_support:
+                continue
+
+            support_ratio = support / table_size if table_size else 0
+            if support_ratio < 0.05:
+                continue
+
+            profile.append(
+                {
+                    "path": path,
+                    "score": round(score, 3),
+                    "support": support,
+                    "support_ratio": round(support_ratio, 3),
+                    "rule": path_best_rule[path],
+                }
+            )
+
+        profile.sort(
+            key=lambda item: (
+                item["support"],
+                item["score"],
+                item["path"],
+            ),
+            reverse=True,
+        )
+        return profile[:10]
 
     def prepare_search_hints(self, column_infos, batch_size=3):
         mode = _search_hints_mode()
@@ -245,7 +335,12 @@ class RuleCatalog:
     def get_level_rule(self, security_level):
         return self.level_rules.get(str(security_level).strip())
 
-    def get_candidate_rules(self, column_info, limit=DEFAULT_CANDIDATE_LIMIT):
+    def get_candidate_rules(
+        self,
+        column_info,
+        limit=DEFAULT_CANDIDATE_LIMIT,
+        use_table_profile=True,
+    ):
         if (
             _is_low_semantic_technical_field(column_info)
             or _is_attribute_only_semantic_field(column_info)
@@ -311,7 +406,80 @@ class RuleCatalog:
             if score >= final_min_score
         ][:limit]
 
+        if use_table_profile:
+            candidate_rules = self._merge_table_profile_candidates(
+                column_info=column_info,
+                candidate_rules=candidate_rules,
+                limit=limit,
+            )
+
         return candidate_rules
+
+    def _merge_table_profile_candidates(self, column_info, candidate_rules, limit):
+        if not _should_use_table_profile_candidates(column_info, candidate_rules):
+            return candidate_rules
+
+        profile_slots = _table_profile_slot_count(column_info, candidate_rules, limit)
+        base_limit = max(0, limit - profile_slots)
+        merged_candidates = [
+            _copy_candidate_rule(rule)
+            for rule in candidate_rules[:base_limit]
+        ]
+        included_paths = {
+            rule.get("classification_path", "")
+            for rule in merged_candidates
+        }
+        for profile_item in self._table_profile(column_info):
+            rule = profile_item.get("rule")
+            if not rule:
+                continue
+
+            path = rule.get("classification_path", "")
+            if not path or path in included_paths:
+                continue
+
+            candidate = _copy_candidate_rule(rule)
+            candidate["table_profile_score"] = profile_item.get("score")
+            candidate["table_profile_support"] = profile_item.get("support")
+            candidate["table_profile_support_ratio"] = profile_item.get("support_ratio")
+            candidate["program_match_score"] = round(
+                max(1.0, min(1.95, float(profile_item.get("score") or 0) / 10)),
+                2,
+            )
+            merged_candidates.append(candidate)
+            included_paths.add(path)
+            if len(merged_candidates) >= limit:
+                break
+
+        return _rerank_candidate_rules(merged_candidates[:limit])
+
+    def _table_profile_candidates(self, column_info, limit):
+        candidates = []
+        for profile_item in self._table_profile(column_info):
+            rule = profile_item.get("rule")
+            if not rule:
+                continue
+
+            candidate = _copy_candidate_rule(rule)
+            candidate["table_profile_score"] = profile_item.get("score")
+            candidate["table_profile_support"] = profile_item.get("support")
+            candidate["table_profile_support_ratio"] = profile_item.get("support_ratio")
+            candidate["program_match_score"] = round(
+                max(1.0, min(1.95, float(profile_item.get("score") or 0) / 10)),
+                2,
+            )
+            candidates.append(candidate)
+            if len(candidates) >= limit:
+                break
+
+        return _rerank_candidate_rules(candidates)
+
+    def _table_profile(self, column_info):
+        table_name = _normalize_cell(column_info.get("table_name"))
+        if not table_name:
+            return []
+
+        return self.table_profiles_by_name.get(table_name, [])
 
 
 def load_rule_catalog(excel_path, ai_rules_path=None):
@@ -871,6 +1039,77 @@ def _with_candidate_score(rule, score, rank):
     rule["program_match_score"] = round(score, 2)
     rule["candidate_rank"] = rank
     return rule
+
+
+def _rerank_candidate_rules(candidate_rules):
+    reranked_rules = []
+    for rank, rule in enumerate(candidate_rules, start=1):
+        candidate = _copy_candidate_rule(rule)
+        candidate["candidate_rank"] = rank
+        reranked_rules.append(candidate)
+
+    return reranked_rules
+
+
+def _should_use_table_profile_candidates(column_info, candidate_rules):
+    if not candidate_rules:
+        return True
+
+    if _has_strong_field_candidate_evidence(column_info, candidate_rules):
+        return False
+
+    top_score = float(candidate_rules[0].get("program_match_score") or 0)
+    if top_score < LOW_RECALL_TOP_SCORE:
+        return True
+
+    if len(candidate_rules) < LOW_RECALL_CANDIDATE_COUNT:
+        return True
+
+    if _is_ambiguous_column(column_info):
+        return True
+
+    if _is_attribute_only_semantic_field(column_info):
+        return True
+
+    if _is_low_information_generic_field(column_info):
+        return True
+
+    return False
+
+
+def _has_strong_field_candidate_evidence(column_info, candidate_rules):
+    if not candidate_rules:
+        return False
+
+    source_text = _build_column_search_text(column_info)
+    for candidate in candidate_rules[:3]:
+        score = float(candidate.get("program_match_score") or 0)
+        if score >= 8:
+            return True
+
+        if score >= 6 and _has_high_quality_term_match(source_text, candidate):
+            return True
+
+    return False
+
+
+def _table_profile_slot_count(column_info, candidate_rules, limit):
+    if not candidate_rules:
+        return min(5, limit)
+
+    if _is_low_information_generic_field(column_info):
+        return min(5, limit)
+
+    if _is_attribute_only_semantic_field(column_info):
+        return min(4, limit)
+
+    if _is_ambiguous_column(column_info):
+        return min(3, limit)
+
+    if len(candidate_rules) < LOW_RECALL_CANDIDATE_COUNT:
+        return min(3, limit)
+
+    return min(2, limit)
 
 
 def _final_candidate_min_score(column_info, rescored_candidates, limit):
