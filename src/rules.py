@@ -19,31 +19,31 @@ CLASSIFICATION_COLUMNS = [
     "推荐分级",
     "分类说明",
 ]
-RULE_CONTEXT_CLASSIFICATION_SHEET_NAME = "classification_rules"
-RULE_CONTEXT_SHEET_NAME = "rule_context"
-RULE_CONTEXT_PATH_COLUMNS = (
+AI_CLASSIFICATION_SHEET_NAME = "classification_rules"
+AI_RULE_CONTEXT_SHEET_NAME = "rule_context"
+AI_PATH_COLUMNS = (
     "classification_path",
     "分类路径",
 )
-RULE_CONTEXT_SPLIT_PATH_COLUMNS = (
+AI_SPLIT_PATH_COLUMNS = (
     "资源属性",
     "类",
     "项",
     "目",
 )
-RULE_CONTEXT_HUMAN_SPLIT_PATH_COLUMNS = tuple(CLASSIFICATION_COLUMNS[:5])
-RULE_CONTEXT_LEVEL_COLUMNS = (
+AI_HUMAN_SPLIT_PATH_COLUMNS = tuple(CLASSIFICATION_COLUMNS[:5])
+AI_LEVEL_COLUMNS = (
     "推荐数据级别",
     "数据级别",
     "推荐分级",
     "security_level",
 )
-RULE_CONTEXT_DESCRIPTION_COLUMNS = (
+AI_DESCRIPTION_COLUMNS = (
     "分类说明",
     "description",
     "备注",
 )
-RULE_CONTEXT_TEXT_COLUMNS = (
+AI_CONTEXT_TEXT_COLUMNS = (
     "数据范围及示例",
     "字段关键词",
     "业务场景关键词",
@@ -456,24 +456,9 @@ class RuleCatalog:
             return candidate_rules
 
         hint_candidates = []
-        candidates_by_path = {
-            candidate.get("classification_path", ""): candidate
-            for candidate in candidate_rules
-        }
         for hint in hints:
             candidate = self._experience_hint_candidate(hint)
             if not candidate:
-                continue
-
-            existing_candidate = candidates_by_path.get(
-                candidate.get("classification_path", "")
-            )
-            if existing_candidate is not None:
-                _annotate_experience_hint_candidate(
-                    existing_candidate,
-                    hint,
-                    existing_candidate=True,
-                )
                 continue
 
             insert_policy = hint.get("insert_policy", "append_replace")
@@ -492,7 +477,8 @@ class RuleCatalog:
             return None
 
         candidate = _copy_candidate_rule(rule)
-        _annotate_experience_hint_candidate(candidate, hint)
+        candidate["experience_hint_name"] = hint.get("hint_name", "")
+        candidate["experience_hint_type"] = hint.get("match_type", "")
         candidate["program_match_score"] = round(float(hint.get("score") or 1.5), 2)
         return candidate
 
@@ -563,16 +549,12 @@ class RuleCatalog:
         return self.table_profiles_by_name.get(table_name, [])
 
 
-def load_rule_catalog(
-    excel_path,
-    experience_hints_path=None,
-    rule_context_path=None,
-):
-    rule_context_path = rule_context_path or os.getenv("RULE_CONTEXT_PATH", "")
+def load_rule_catalog(excel_path, ai_rules_path=None, experience_hints_path=None):
+    ai_rules_path = ai_rules_path or os.getenv("AI_RULES_PATH", "")
     experience_hints_path = (
         experience_hints_path or os.getenv("EXPERIENCE_HINTS_PATH", "")
     )
-    if rule_context_path:
+    if ai_rules_path:
         classification_df = _read_template_sheet(
             excel_path,
             preferred_sheet_name=CLASSIFICATION_SHEET_NAME,
@@ -584,11 +566,11 @@ def load_rule_catalog(
             required_columns=LEVEL_COLUMNS,
         )
         classification_rules = _build_classification_rules(classification_df)
-        context_df = _read_rule_context(rule_context_path)
-        _apply_rule_context(classification_rules, context_df)
+        ai_context_df = _read_ai_rule_context(ai_rules_path)
+        _apply_ai_rule_context(classification_rules, ai_context_df)
         level_rules = _build_level_rules(level_df)
-    elif _is_rule_context_workbook(excel_path):
-        classification_rules, level_rules = _load_rule_context_catalog(excel_path)
+    elif _is_ai_rule_workbook(excel_path):
+        classification_rules, level_rules = _load_ai_rule_catalog(excel_path)
     else:
         classification_df = _read_template_sheet(
             excel_path,
@@ -691,7 +673,7 @@ def _build_classification_rules(df):
 
         recommended_level = _normalize_cell(row.get("推荐分级"))
         description = _normalize_cell(row.get("分类说明"))
-        context = _build_rule_context(row)
+        context = _build_ai_rule_context(row)
 
         rules.append(
             {
@@ -712,24 +694,24 @@ def _build_classification_rules(df):
     return rules
 
 
-def _is_rule_context_workbook(excel_path):
+def _is_ai_rule_workbook(excel_path):
     try:
         xls = pd.ExcelFile(excel_path)
     except (ImportError, ValueError, FileNotFoundError):
         return False
 
     return (
-        RULE_CONTEXT_CLASSIFICATION_SHEET_NAME in xls.sheet_names
-        or RULE_CONTEXT_SHEET_NAME in xls.sheet_names
+        AI_CLASSIFICATION_SHEET_NAME in xls.sheet_names
+        or AI_RULE_CONTEXT_SHEET_NAME in xls.sheet_names
     )
 
 
-def _load_rule_context_catalog(rule_context_path):
-    classification_df = _read_rule_context_classification_rules(rule_context_path)
-    context_df = _read_rule_context(rule_context_path, required=False)
-    classification_rules = _build_rule_context_classification_rules(classification_df)
+def _load_ai_rule_catalog(ai_rules_path):
+    classification_df = _read_ai_classification_rules(ai_rules_path)
+    context_df = _read_ai_rule_context(ai_rules_path, required=False)
+    classification_rules = _build_ai_classification_rules(classification_df)
     if not context_df.empty:
-        _apply_rule_context(classification_rules, context_df)
+        _apply_ai_rule_context(classification_rules, context_df)
 
     level_rules = _default_level_rules()
     for rule in classification_rules:
@@ -740,43 +722,40 @@ def _load_rule_context_catalog(rule_context_path):
     return classification_rules, level_rules
 
 
-def _read_rule_context_classification_rules(rule_context_path):
-    xls = _open_rule_context_workbook(rule_context_path)
+def _read_ai_classification_rules(ai_rules_path):
+    xls = _open_ai_workbook(ai_rules_path)
     raw_df = pd.read_excel(
-        rule_context_path,
-        sheet_name=_select_rule_context_sheet(
-            xls,
-            RULE_CONTEXT_CLASSIFICATION_SHEET_NAME,
-        ),
+        ai_rules_path,
+        sheet_name=_select_ai_sheet(xls, AI_CLASSIFICATION_SHEET_NAME),
         header=None,
     )
-    header_index = _find_rule_context_header_index(raw_df)
+    header_index = _find_ai_header_index(raw_df)
     if header_index is None:
         raise ValueError(
-            "Rule context sheet classification_rules must contain classification_path "
+            "AI rules sheet classification_rules must contain classification_path "
             "or 资源属性/类/项/目 columns."
         )
 
     return _dataframe_from_header(raw_df, header_index)
 
 
-def _read_rule_context(rule_context_path, required=True):
-    xls = _open_rule_context_workbook(rule_context_path)
-    if RULE_CONTEXT_SHEET_NAME not in xls.sheet_names:
+def _read_ai_rule_context(ai_rules_path, required=True):
+    xls = _open_ai_workbook(ai_rules_path)
+    if AI_RULE_CONTEXT_SHEET_NAME not in xls.sheet_names:
         if required:
-            raise ValueError("Rule context workbook is missing sheet: rule_context")
+            raise ValueError("AI rules workbook is missing sheet: rule_context")
         return pd.DataFrame()
 
     raw_df = pd.read_excel(
-        rule_context_path,
-        sheet_name=RULE_CONTEXT_SHEET_NAME,
+        ai_rules_path,
+        sheet_name=AI_RULE_CONTEXT_SHEET_NAME,
         header=None,
     )
-    header_index = _find_rule_context_header_index(raw_df)
+    header_index = _find_ai_header_index(raw_df)
     if header_index is None:
         if required:
             raise ValueError(
-                "Rule context sheet rule_context must contain classification_path "
+                "AI rules sheet rule_context must contain classification_path "
                 "or 资源属性/类/项/目 columns."
             )
         return pd.DataFrame()
@@ -784,34 +763,32 @@ def _read_rule_context(rule_context_path, required=True):
     return _dataframe_from_header(raw_df, header_index)
 
 
-def _open_rule_context_workbook(rule_context_path):
+def _open_ai_workbook(ai_rules_path):
     try:
-        return pd.ExcelFile(rule_context_path)
+        return pd.ExcelFile(ai_rules_path)
     except ImportError as exc:
         raise RuntimeError(
-            "Reading rule context Excel files requires openpyxl. "
+            "Reading AI rule Excel files requires openpyxl. "
             "Use the project virtual environment: "
             "source .venv/bin/activate, or run with .venv/bin/python."
         ) from exc
 
 
-def _select_rule_context_sheet(xls, preferred_sheet_name):
+def _select_ai_sheet(xls, preferred_sheet_name):
     if preferred_sheet_name in xls.sheet_names:
         return preferred_sheet_name
 
     for sheet_name in xls.sheet_names:
         raw_df = pd.read_excel(xls, sheet_name=sheet_name, header=None)
-        if _find_rule_context_header_index(raw_df) is not None:
+        if _find_ai_header_index(raw_df) is not None:
             return sheet_name
 
-    raise ValueError(f"Could not find rule context sheet: {preferred_sheet_name}")
+    raise ValueError(f"Could not find AI rules sheet: {preferred_sheet_name}")
 
 
-def _find_rule_context_header_index(raw_df):
-    path_columns = set(RULE_CONTEXT_PATH_COLUMNS)
-    split_path_columns = set(RULE_CONTEXT_SPLIT_PATH_COLUMNS) | set(
-        RULE_CONTEXT_HUMAN_SPLIT_PATH_COLUMNS
-    )
+def _find_ai_header_index(raw_df):
+    path_columns = set(AI_PATH_COLUMNS)
+    split_path_columns = set(AI_SPLIT_PATH_COLUMNS) | set(AI_HUMAN_SPLIT_PATH_COLUMNS)
 
     for index, row in raw_df.iterrows():
         values = {_normalize_cell(value) for value in row.tolist()}
@@ -831,18 +808,18 @@ def _dataframe_from_header(raw_df, header_index):
     return df.fillna("")
 
 
-def _build_rule_context_classification_rules(df):
+def _build_ai_classification_rules(df):
     rules = []
     for _, row in df.iterrows():
-        classification_parts = _rule_context_classification_parts(row)
+        classification_parts = _ai_classification_parts(row)
         if not classification_parts:
             continue
 
         recommended_level = _normalize_security_level(
-            _first_row_value(row, RULE_CONTEXT_LEVEL_COLUMNS)
+            _first_row_value(row, AI_LEVEL_COLUMNS)
         )
-        description = _first_row_value(row, RULE_CONTEXT_DESCRIPTION_COLUMNS)
-        context = _build_rule_context(row)
+        description = _first_row_value(row, AI_DESCRIPTION_COLUMNS)
+        context = _build_ai_rule_context(row)
         rules.append(
             {
                 "classification_path": " / ".join(classification_parts),
@@ -862,22 +839,20 @@ def _build_rule_context_classification_rules(df):
     return rules
 
 
-def _apply_rule_context(classification_rules, context_df):
+def _apply_ai_rule_context(classification_rules, context_df):
     contexts_by_path = {}
     levels_by_path = {}
     for _, row in context_df.iterrows():
-        path = _rule_context_classification_path(row)
+        path = _ai_classification_path(row)
         if not path:
             continue
 
-        context = _build_rule_context(row)
+        context = _build_ai_rule_context(row)
         if not context:
             context = ""
 
         contexts_by_path.setdefault(path, []).append(context)
-        level = _normalize_security_level(
-            _first_row_value(row, RULE_CONTEXT_LEVEL_COLUMNS)
-        )
+        level = _normalize_security_level(_first_row_value(row, AI_LEVEL_COLUMNS))
         if level:
             levels_by_path.setdefault(path, []).append(level)
 
@@ -915,13 +890,13 @@ def _apply_rule_context(classification_rules, context_df):
     _prune_common_match_terms(classification_rules)
 
 
-def _rule_context_classification_path(row):
-    for column in RULE_CONTEXT_PATH_COLUMNS:
+def _ai_classification_path(row):
+    for column in AI_PATH_COLUMNS:
         value = _normalize_cell(row.get(column))
         if value:
             return _normalize_classification_path(value)
 
-    parts = _rule_context_classification_parts(row)
+    parts = _ai_classification_parts(row)
     if not parts:
         return ""
 
@@ -937,8 +912,8 @@ def _normalize_classification_path(value):
     return " / ".join(parts)
 
 
-def _rule_context_classification_parts(row):
-    path = _first_row_value(row, RULE_CONTEXT_PATH_COLUMNS)
+def _ai_classification_parts(row):
+    path = _first_row_value(row, AI_PATH_COLUMNS)
     if path:
         return [
             part.strip()
@@ -946,18 +921,12 @@ def _rule_context_classification_parts(row):
             if part.strip()
         ]
 
-    parts = [
-        _normalize_cell(row.get(column))
-        for column in RULE_CONTEXT_SPLIT_PATH_COLUMNS
-    ]
+    parts = [_normalize_cell(row.get(column)) for column in AI_SPLIT_PATH_COLUMNS]
     parts = [part for part in parts if part]
     if parts:
         return parts
 
-    parts = [
-        _normalize_cell(row.get(column))
-        for column in RULE_CONTEXT_HUMAN_SPLIT_PATH_COLUMNS
-    ]
+    parts = [_normalize_cell(row.get(column)) for column in AI_HUMAN_SPLIT_PATH_COLUMNS]
     return [part for part in parts if part]
 
 
@@ -970,8 +939,8 @@ def _first_row_value(row, columns):
     return ""
 
 
-def _build_rule_context(row):
-    values = [_normalize_cell(row.get(column)) for column in RULE_CONTEXT_TEXT_COLUMNS]
+def _build_ai_rule_context(row):
+    values = [_normalize_cell(row.get(column)) for column in AI_CONTEXT_TEXT_COLUMNS]
     return _join_unique_texts(values)
 
 
@@ -1230,14 +1199,6 @@ def _final_candidate_min_score(column_info, rescored_candidates, limit):
 
 def _copy_candidate_rule(rule):
     return copy.deepcopy(rule)
-
-
-def _annotate_experience_hint_candidate(candidate, hint, existing_candidate=False):
-    candidate["experience_hint_name"] = hint.get("hint_name", "")
-    candidate["experience_hint_type"] = hint.get("match_type", "")
-    candidate["experience_hint_score"] = round(float(hint.get("score") or 0), 2)
-    if existing_candidate:
-        candidate["experience_hint_existing_candidate"] = True
 
 
 def _expand_same_leaf_scored_candidates(scored_candidates, all_rules):
