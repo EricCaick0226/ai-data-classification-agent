@@ -3,16 +3,22 @@
 ## 汇总
 
 - Total columns: 219
-- Classified columns: 219
-- Review required columns: 0
+- Classified columns: 218
+- Review required columns: 1
 
 ## 等级统计
 
 | Security Level | Count |
 |---|---:|
-| 3级 | 151 |
+| 3级 | 150 |
 | 2级 | 30 |
 | 4级 | 38 |
+
+## 需要人工复核
+
+| Table | Column | Reason | Candidate Paths |
+|---|---|---|---|
+| CDC_TB_KJK_LL | ID | LLM request failed: Request timed out. | 业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测; 业务资源 / 公共卫生 / 疾病控制 / 传染病动态监测; 业务资源 / 公共卫生 / 疾病控制 / 免疫规划监测; 业务资源 / 公共卫生 / 疾病控制 / 精神卫生监测; 业务资源 / 公共卫生 / 疾病控制 / 健康危害因素监测 |
 
 ## Column 分类分级明细
 
@@ -85,7 +91,7 @@
 | CDC_TB_KJK_LL | MBDZ_VLG |  | 可建卡履历信息 目标地址-居委会、村 | 基础资源 / 服务范围与对象 / 患者 / 患者敏感信息 | 4级 | 一般数据4级 | 有条件共享 | 不予开放 | 强经验规则命中，程序接收。 | program_experience_hint | accepted_rank=20; accepted_score=3.1; sources=experience_hint+semantic_score; hint=patient_sensitive_fields; default_path=业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测; table_default_skipped=other_decision_won | 0.9 | False |
 | CDC_TB_KJK_LL | MZ |  | 可建卡履历信息 民族 | 基础资源 / 服务范围与对象 / 患者 / 患者信息 | 3级 | 一般数据3级 | 有条件共享 | 有条件开放 | 强经验规则命中，程序接收。 | program_experience_hint | accepted_rank=2; accepted_score=6.38; sources=experience_hint+semantic_score; hint=patient_basic_fields; default_path=业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测; table_default_skipped=other_decision_won | 0.9 | False |
 | CDC_TB_KJK_LL | MCCXSJ |  | 可建卡履历信息 每次持续时间 | 业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测 | 3级 | 一般数据3级 | 有条件共享 | 有条件开放 | 表级任务上下文命中，程序接收。 | program_table_default | accepted_rank=1; accepted_score=6.25; sources=semantic_score; default_path=业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测; table_default=accepted | 0.9 | False |
-| CDC_TB_KJK_LL | ID |  | 可建卡履历信息 履历ID | 业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测 | 3级 | 一般数据3级 | 有条件共享 | 有条件开放 | 表描述明确为慢病建卡履历，与候选1慢病监测及履历上下文高度匹配 | llm_accept | accepted_rank=1; accepted_score=6.25; sources=semantic_score; model=qwen3.6-27b; default_path=业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测; table_default_skipped=technical_identifier | 0.95 | False |
+| CDC_TB_KJK_LL | ID |  | 可建卡履历信息 履历ID |  |  |  |  |  | 未形成可信分类结论，需要人工复核。 | review_required | model=qwen3.6-27b; default_path=业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测; table_default_skipped=technical_identifier | 0 | True |
 | CDC_TB_KJK_LL | LXRDH |  | 可建卡履历信息 联系人电话 | 基础资源 / 服务范围与对象 / 健康人 / 个人敏感信息 | 4级 | 一般数据4级 | 有条件共享 | 不予开放 | 强经验规则命中，程序接收。 | program_experience_hint | accepted_rank=8; accepted_score=7.18; sources=experience_hint+semantic_score; hint=contact_sensitive_fields; default_path=业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测; table_default_skipped=other_decision_won | 0.9 | False |
 | CDC_TB_KJK_LL | JDRSCS |  | 可建卡履历信息 巨大儿生产史 | 业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测 | 3级 | 一般数据3级 | 有条件共享 | 有条件开放 | 表级任务上下文命中，程序接收。 | program_table_default | accepted_rank=1; accepted_score=6.25; sources=semantic_score; default_path=业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测; table_default=accepted | 0.9 | False |
 | CDC_TB_KJK_LL | JZD_XXDZ |  | 可建卡履历信息 居住地址-地址文本 | 基础资源 / 服务范围与对象 / 患者 / 患者敏感信息 | 4级 | 一般数据4级 | 有条件共享 | 不予开放 | 强经验规则命中，程序接收。 | program_experience_hint | accepted_rank=20; accepted_score=3.1; sources=experience_hint+semantic_score; hint=patient_sensitive_fields; default_path=业务资源 / 公共卫生 / 疾病控制 / 慢性病及其危险因素监测; table_default_skipped=other_decision_won | 0.9 | False |
