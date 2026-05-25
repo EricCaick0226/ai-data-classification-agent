@@ -6,6 +6,7 @@ from llm.classifier import classify_column_with_llm, select_visible_candidate_ru
 
 CONFIDENCE_THRESHOLD = 0.7
 UNIQUE_CANDIDATE_AUTO_ACCEPT_MIN_SCORE = 6
+STRONG_EXPERIENCE_AUTO_ACCEPT_MIN_SCORE = 3
 
 
 def classify_column(column_info, rule_catalog, confidence_threshold=CONFIDENCE_THRESHOLD):
@@ -31,12 +32,22 @@ def classify_column(column_info, rule_catalog, confidence_threshold=CONFIDENCE_T
             llm_result={},
         )
 
+    program_model = "program_unique_candidate"
     program_result = _build_unique_candidate_result(
         column_info=column_info,
         rule_catalog=rule_catalog,
         candidate_rules=candidate_rules,
         visible_candidate_rules=visible_candidate_rules,
     )
+    if not program_result:
+        program_model = "program_experience_hint"
+        program_result = _build_strong_experience_hint_result(
+            column_info=column_info,
+            rule_catalog=rule_catalog,
+            candidate_rules=candidate_rules,
+            visible_candidate_rules=visible_candidate_rules,
+        )
+
     if program_result:
         increment_metric("program_auto_accepts")
         return _with_runtime_info(
@@ -46,7 +57,7 @@ def classify_column(column_info, rule_catalog, confidence_threshold=CONFIDENCE_T
             candidate_rules=candidate_rules,
             visible_candidate_rules=visible_candidate_rules,
             llm_result={
-                "model": "program_unique_candidate",
+                "model": program_model,
                 "llm_elapsed_seconds": 0,
             },
         )
@@ -190,6 +201,61 @@ def _build_unique_candidate_result(
     llm_result = {
         "basis": "唯一候选规则，程序召回明确。",
         "confidence": 0.95,
+        "review_required": False,
+    }
+    return _build_valid_result(
+        column_info=column_info,
+        llm_result=llm_result,
+        matched_rule=matched_rule,
+        level_rule=level_rule,
+        candidate_rules=candidate_rules,
+    )
+
+
+def _build_strong_experience_hint_result(
+    column_info,
+    rule_catalog,
+    candidate_rules,
+    visible_candidate_rules,
+):
+    strong_hint_candidates = []
+    seen_paths = set()
+    for candidate in visible_candidate_rules:
+        path = candidate.get("classification_path", "")
+        if not path or path in seen_paths:
+            continue
+
+        score = _to_float(candidate.get("experience_hint_score"))
+        if score is None:
+            score = _to_float(candidate.get("program_match_score")) or 0
+        if (
+            candidate.get("experience_hint_name")
+            and score >= STRONG_EXPERIENCE_AUTO_ACCEPT_MIN_SCORE
+        ):
+            strong_hint_candidates.append(candidate)
+            seen_paths.add(path)
+
+    if len(strong_hint_candidates) != 1:
+        existing_hint_candidates = [
+            candidate for candidate in strong_hint_candidates
+            if candidate.get("experience_hint_existing_candidate")
+        ]
+        if len(existing_hint_candidates) != 1:
+            return None
+        strong_hint_candidates = existing_hint_candidates
+
+    matched_rule = strong_hint_candidates[0]
+    recommended_level = matched_rule.get("recommended_level", "")
+    if not recommended_level:
+        return None
+
+    level_rule = rule_catalog.get_level_rule(recommended_level)
+    if level_rule is None:
+        return None
+
+    llm_result = {
+        "basis": "强经验规则命中，程序接收。",
+        "confidence": 0.9,
         "review_required": False,
     }
     return _build_valid_result(

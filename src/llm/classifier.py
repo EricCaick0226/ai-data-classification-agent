@@ -24,7 +24,17 @@ BASE_URL = os.getenv("OPENAI_BASE_URL", "http://mc-llm-api.dev.mchz.com.cn/v1")
 MODEL = os.getenv("CLASSIFIER_MODEL", "qwen3.6-27b")
 TIMEOUT_SECONDS = float(os.getenv("TIMEOUT_SECONDS", "30"))
 LLM_MAX_RETRIES = _env_int("LLM_MAX_RETRIES", 0, minimum=0)
-CLASSIFIER_CANDIDATE_LIMIT = _env_int("CLASSIFIER_CANDIDATE_LIMIT", 7, minimum=1)
+CLASSIFIER_CANDIDATE_LIMIT = _env_int("CLASSIFIER_CANDIDATE_LIMIT", 12, minimum=1)
+CLASSIFIER_BASE_CANDIDATE_LIMIT = _env_int(
+    "CLASSIFIER_BASE_CANDIDATE_LIMIT",
+    8,
+    minimum=1,
+)
+CLASSIFIER_CANDIDATE_SCAN_LIMIT = _env_int(
+    "CLASSIFIER_CANDIDATE_SCAN_LIMIT",
+    20,
+    minimum=1,
+)
 CLASSIFIER_MAX_TOKENS = _env_int("CLASSIFIER_MAX_TOKENS", 300, minimum=100)
 _CLIENT = None
 _CLIENT_CONFIG = None
@@ -32,7 +42,72 @@ _CLIENT_LOCK = Lock()
 
 
 def select_visible_candidate_rules(candidate_rules):
-    return list(candidate_rules[:CLASSIFIER_CANDIDATE_LIMIT])
+    candidate_rules = list(candidate_rules or [])
+    if len(candidate_rules) <= CLASSIFIER_CANDIDATE_LIMIT:
+        return candidate_rules
+
+    visible_rules = []
+    included_paths = set()
+    base_limit = min(CLASSIFIER_BASE_CANDIDATE_LIMIT, CLASSIFIER_CANDIDATE_LIMIT)
+    scanned_rules = candidate_rules[:CLASSIFIER_CANDIDATE_SCAN_LIMIT]
+
+    _append_visible_candidates(
+        visible_rules,
+        included_paths,
+        candidate_rules[:base_limit],
+    )
+    _append_visible_candidates(
+        visible_rules,
+        included_paths,
+        [rule for rule in scanned_rules if _is_experience_hint_candidate(rule)],
+    )
+    _append_visible_candidates(
+        visible_rules,
+        included_paths,
+        [rule for rule in scanned_rules if _is_strong_field_match_candidate(rule)],
+    )
+    _append_visible_candidates(
+        visible_rules,
+        included_paths,
+        [rule for rule in scanned_rules if _is_table_profile_candidate(rule)][:2],
+    )
+    _append_visible_candidates(
+        visible_rules,
+        included_paths,
+        scanned_rules,
+    )
+    return visible_rules[:CLASSIFIER_CANDIDATE_LIMIT]
+
+
+def _append_visible_candidates(visible_rules, included_paths, candidates):
+    for rule in candidates:
+        if len(visible_rules) >= CLASSIFIER_CANDIDATE_LIMIT:
+            return
+
+        path = rule.get("classification_path", "")
+        if not path or path in included_paths:
+            continue
+
+        visible_rules.append(rule)
+        included_paths.add(path)
+
+
+def _is_experience_hint_candidate(rule):
+    return bool(rule.get("experience_hint_name"))
+
+
+def _is_table_profile_candidate(rule):
+    return rule.get("table_profile_score") is not None
+
+
+def _is_strong_field_match_candidate(rule):
+    if _is_table_profile_candidate(rule) or _is_experience_hint_candidate(rule):
+        return False
+
+    try:
+        return float(rule.get("program_match_score") or 0) >= 6
+    except (TypeError, ValueError):
+        return False
 
 
 def classify_column_with_llm(column_info, candidate_rules):
@@ -137,6 +212,8 @@ def _build_messages(column_info, candidate_rules):
         {
             "rank": rule.get("candidate_rank", index),
             "score": rule.get("program_match_score"),
+            "source_tags": _candidate_source_tags(rule),
+            "evidence": _candidate_evidence(rule),
             "path": rule["classification_path"],
             "level": rule["recommended_level"],
             "description_terms": _description_terms(rule, source_text),
@@ -153,6 +230,8 @@ def _build_messages(column_info, candidate_rules):
         "如果 table/column 是缩写、编码或泛词，降低权重；可读、具体的中文业务描述权重更高。"
         "核心任务是比较字段业务语义与候选 path、description_terms、context_terms 的匹配程度。"
         "description_terms 来自人工规则 Excel；context_terms 来自可选补充规则表，只能辅助判断。"
+        "source_tags/evidence 解释候选来源：field_match 是字段证据，experience_hint 是配置经验，table_profile 是同表主题。"
+        "明确字段对象或 experience_hint 与 table_profile 冲突时，优先字段对象和 experience_hint；table_profile 只能辅助低语义字段。"
         "rank/score 是程序召回参考；没有明确语义冲突时优先靠前候选。"
         "当宽泛业务域候选与更具体的数据对象候选冲突时，优先匹配字段中明确出现的具体对象。"
         "interface/api/返回/响应/query result 优先接口或查询类候选。"
@@ -169,6 +248,9 @@ def _build_messages(column_info, candidate_rules):
             "business_term": column_info.get("business_term", ""),
             "业务术语": column_info.get("业务术语", ""),
             "table_description": column_info.get("table_description", ""),
+            "table_business_description": column_info.get("table_business_description", ""),
+            "business_domain": column_info.get("business_domain", ""),
+            "subject_type": column_info.get("subject_type", ""),
             "表注释": column_info.get("表注释", ""),
             "remarks": column_info.get("remarks", ""),
         },
@@ -193,6 +275,47 @@ def _build_messages(column_info, candidate_rules):
             ),
         },
     ]
+
+
+def _candidate_source_tags(rule):
+    tags = []
+    if (
+        (
+            not _is_experience_hint_candidate(rule)
+            and not _is_table_profile_candidate(rule)
+        )
+        or rule.get("experience_hint_existing_candidate")
+    ):
+        tags.append("field_match")
+    if _is_experience_hint_candidate(rule):
+        tags.append("experience_hint")
+    if _is_table_profile_candidate(rule):
+        tags.append("table_profile")
+    return tags
+
+
+def _candidate_evidence(rule):
+    evidence = []
+    if "field_match" in _candidate_source_tags(rule):
+        evidence.append("field_match score={score}".format(
+            score=rule.get("program_match_score", ""),
+        ))
+    if _is_experience_hint_candidate(rule):
+        evidence.append(
+            "experience_hint={name}, type={match_type}, score={score}".format(
+                name=rule.get("experience_hint_name", ""),
+                match_type=rule.get("experience_hint_type", ""),
+                score=rule.get("experience_hint_score", ""),
+            )
+        )
+    if _is_table_profile_candidate(rule):
+        evidence.append(
+            "table_profile support={support}, ratio={ratio}".format(
+                support=rule.get("table_profile_support", ""),
+                ratio=rule.get("table_profile_support_ratio", ""),
+            )
+        )
+    return evidence
 
 
 def _build_column_text(column_info):

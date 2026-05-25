@@ -456,9 +456,24 @@ class RuleCatalog:
             return candidate_rules
 
         hint_candidates = []
+        candidates_by_path = {
+            candidate.get("classification_path", ""): candidate
+            for candidate in candidate_rules
+        }
         for hint in hints:
             candidate = self._experience_hint_candidate(hint)
             if not candidate:
+                continue
+
+            existing_candidate = candidates_by_path.get(
+                candidate.get("classification_path", "")
+            )
+            if existing_candidate is not None:
+                _annotate_experience_hint_candidate(
+                    existing_candidate,
+                    hint,
+                    existing_candidate=True,
+                )
                 continue
 
             insert_policy = hint.get("insert_policy", "append_replace")
@@ -477,8 +492,7 @@ class RuleCatalog:
             return None
 
         candidate = _copy_candidate_rule(rule)
-        candidate["experience_hint_name"] = hint.get("hint_name", "")
-        candidate["experience_hint_type"] = hint.get("match_type", "")
+        _annotate_experience_hint_candidate(candidate, hint)
         candidate["program_match_score"] = round(float(hint.get("score") or 1.5), 2)
         return candidate
 
@@ -1199,6 +1213,14 @@ def _final_candidate_min_score(column_info, rescored_candidates, limit):
 
 def _copy_candidate_rule(rule):
     return copy.deepcopy(rule)
+
+
+def _annotate_experience_hint_candidate(candidate, hint, existing_candidate=False):
+    candidate["experience_hint_name"] = hint.get("hint_name", "")
+    candidate["experience_hint_type"] = hint.get("match_type", "")
+    candidate["experience_hint_score"] = round(float(hint.get("score") or 0), 2)
+    if existing_candidate:
+        candidate["experience_hint_existing_candidate"] = True
 
 
 def _expand_same_leaf_scored_candidates(scored_candidates, all_rules):
