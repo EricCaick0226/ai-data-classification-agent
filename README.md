@@ -94,6 +94,21 @@ pip install -r requirements.txt
 
 ## Run
 
+For real metadata without expected labels, write a CSV result with trace fields:
+
+```bash
+python3 scripts/classify.py \
+  --input data/shanghai/shanghai_hospital_unlabeled.csv \
+  --rules /path/to/分类分级标准.xlsx \
+  --rule-context configs/rule_context/shanghai_rule_context.xlsx \
+  --experience-hints configs/hints/healthcare_experience_hints_sample.csv \
+  --table-metadata configs/hints/shanghai_table_metadata_sample.csv \
+  --table-context-mode auto \
+  --output reports/classification_results.csv
+```
+
+For a smaller Markdown demo report:
+
 ```bash
 python agent_demo.py \
   --input data/examples/sample_column_metadata.csv \
