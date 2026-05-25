@@ -8,6 +8,8 @@ TABLE_METADATA_COLUMNS = (
     "table_business_description",
     "subject_type",
     "business_domain",
+    "default_classification_path",
+    "confidence",
 )
 
 
@@ -79,6 +81,8 @@ def _merge_metadata(column_info, metadata):
     table_description = metadata.get("table_business_description", "")
     business_domain = metadata.get("business_domain", "")
     subject_type = metadata.get("subject_type", "")
+    default_classification_path = metadata.get("default_classification_path", "")
+    confidence = metadata.get("confidence", "")
 
     if table_description:
         column_info["table_business_description"] = table_description
@@ -88,6 +92,12 @@ def _merge_metadata(column_info, metadata):
 
     if subject_type:
         column_info["subject_type"] = subject_type
+
+    if default_classification_path:
+        column_info["default_classification_path"] = default_classification_path
+
+    if confidence:
+        column_info["table_metadata_confidence"] = confidence
 
 
 def _clean_value(value):

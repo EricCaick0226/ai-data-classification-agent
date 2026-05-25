@@ -7,6 +7,7 @@ from llm.classifier import classify_column_with_llm, select_visible_candidate_ru
 CONFIDENCE_THRESHOLD = 0.7
 UNIQUE_CANDIDATE_AUTO_ACCEPT_MIN_SCORE = 6
 STRONG_EXPERIENCE_AUTO_ACCEPT_MIN_SCORE = 3
+TABLE_DEFAULT_AUTO_ACCEPT_MIN_CONFIDENCE = 0.8
 
 
 def classify_column(column_info, rule_catalog, confidence_threshold=CONFIDENCE_THRESHOLD):
@@ -46,6 +47,13 @@ def classify_column(column_info, rule_catalog, confidence_threshold=CONFIDENCE_T
             rule_catalog=rule_catalog,
             candidate_rules=candidate_rules,
             visible_candidate_rules=visible_candidate_rules,
+        )
+    if not program_result:
+        program_model = "program_table_default"
+        program_result = _build_table_default_result(
+            column_info=column_info,
+            rule_catalog=rule_catalog,
+            candidate_rules=candidate_rules,
         )
 
     if program_result:
@@ -265,6 +273,59 @@ def _build_strong_experience_hint_result(
         level_rule=level_rule,
         candidate_rules=candidate_rules,
     )
+
+
+def _build_table_default_result(column_info, rule_catalog, candidate_rules):
+    default_path = str(column_info.get("default_classification_path", "")).strip()
+    if not default_path:
+        return None
+
+    if _is_exact_technical_identifier(column_info):
+        return None
+
+    confidence = _to_float(column_info.get("table_metadata_confidence"))
+    if (
+        confidence is not None
+        and confidence < TABLE_DEFAULT_AUTO_ACCEPT_MIN_CONFIDENCE
+    ):
+        return None
+
+    matched_rule = _find_candidate_by_path(candidate_rules, default_path)
+    if matched_rule is None:
+        return None
+
+    recommended_level = matched_rule.get("recommended_level", "")
+    if not recommended_level:
+        return None
+
+    level_rule = rule_catalog.get_level_rule(recommended_level)
+    if level_rule is None:
+        return None
+
+    llm_result = {
+        "basis": "表级任务上下文命中，程序接收。",
+        "confidence": confidence if confidence is not None else 0.85,
+        "review_required": False,
+    }
+    return _build_valid_result(
+        column_info=column_info,
+        llm_result=llm_result,
+        matched_rule=matched_rule,
+        level_rule=level_rule,
+        candidate_rules=candidate_rules,
+    )
+
+
+def _find_candidate_by_path(candidate_rules, classification_path):
+    for candidate in candidate_rules:
+        if candidate.get("classification_path") == classification_path:
+            return candidate
+    return None
+
+
+def _is_exact_technical_identifier(column_info):
+    column_name = str(column_info.get("column_name", "")).strip().upper()
+    return column_name in {"ID", "PK"}
 
 
 def _build_valid_result(column_info, llm_result, matched_rule, level_rule, candidate_rules):
