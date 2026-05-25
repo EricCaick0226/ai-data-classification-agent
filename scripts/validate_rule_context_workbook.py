@@ -41,7 +41,7 @@ CONTEXT_COLUMNS = [
     "备注",
 ]
 
-SOURCE_VALUES = {"", "pdf", "ai_inferred"}
+SOURCE_VALUES = {"", "pdf", "inferred"}
 
 
 def main():

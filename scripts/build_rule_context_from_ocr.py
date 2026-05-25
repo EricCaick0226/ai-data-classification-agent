@@ -132,7 +132,7 @@ def main():
                 "影响对象": _infer_impact_object(context["text"]),
                 "影响程度": _infer_impact_degree(context["text"]),
                 "推荐数据级别": _normalize_level(context["level"] or recommended_level),
-                "是否原文": "pdf" if context["text"] else "ai_inferred",
+                "是否原文": "pdf" if context["text"] else "inferred",
                 "来源页码": context["pages"],
                 "来源表": context["table"],
                 "置信度": context["confidence"],

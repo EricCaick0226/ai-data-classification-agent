@@ -165,12 +165,6 @@ def parse_args():
         ),
     )
     parser.add_argument(
-        "--ai-rules",
-        dest="rule_context",
-        default=None,
-        help=argparse.SUPPRESS,
-    )
-    parser.add_argument(
         "--search-hints-mode",
         choices=sorted(SEARCH_HINTS_MODES),
         default="off",

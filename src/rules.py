@@ -565,16 +565,10 @@ class RuleCatalog:
 
 def load_rule_catalog(
     excel_path,
-    ai_rules_path=None,
     experience_hints_path=None,
     rule_context_path=None,
 ):
-    rule_context_path = (
-        rule_context_path
-        or ai_rules_path
-        or os.getenv("RULE_CONTEXT_PATH", "")
-        or os.getenv("AI_RULES_PATH", "")
-    )
+    rule_context_path = rule_context_path or os.getenv("RULE_CONTEXT_PATH", "")
     experience_hints_path = (
         experience_hints_path or os.getenv("EXPERIENCE_HINTS_PATH", "")
     )

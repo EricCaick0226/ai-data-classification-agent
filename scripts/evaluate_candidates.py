@@ -184,12 +184,6 @@ def parse_args():
         ),
     )
     parser.add_argument(
-        "--ai-rules",
-        dest="rule_context",
-        default=None,
-        help=argparse.SUPPRESS,
-    )
-    parser.add_argument(
         "--candidate-limit",
         type=int,
         default=20,

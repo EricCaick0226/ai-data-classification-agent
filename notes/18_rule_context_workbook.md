@@ -47,7 +47,7 @@ rule_context:
 classification_path,资源属性,类,项,目,数据范围及示例,字段关键词,业务场景关键词,对象类型,数据加工程度,影响对象,影响程度,推荐数据级别,是否原文,来源页码,来源表,置信度,备注
 
 约束：
-- source 信息用“是否原文”表示：pdf 或 ai_inferred。
+- source 信息用“是否原文”表示：pdf 或 inferred。
 - confidence/置信度用 0-1 小数。
 - 如果原文没有，就留空，不要编。
 - classification_path 必须和资源属性/类/项/目一致。
