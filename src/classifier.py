@@ -1,3 +1,5 @@
+import copy
+import os
 import time
 
 from llm.metrics import increment_metric
@@ -8,12 +10,26 @@ CONFIDENCE_THRESHOLD = 0.7
 UNIQUE_CANDIDATE_AUTO_ACCEPT_MIN_SCORE = 6
 STRONG_EXPERIENCE_AUTO_ACCEPT_MIN_SCORE = 3
 TABLE_DEFAULT_AUTO_ACCEPT_MIN_CONFIDENCE = 0.8
+TABLE_DEFAULT_MODES = {"off", "hint_only", "auto_accept"}
+DEFAULT_TABLE_DEFAULT_MODE = "auto_accept"
 
 
-def classify_column(column_info, rule_catalog, confidence_threshold=CONFIDENCE_THRESHOLD):
+def classify_column(
+    column_info,
+    rule_catalog,
+    confidence_threshold=CONFIDENCE_THRESHOLD,
+    table_default_mode=None,
+):
+    table_default_mode = _normalize_table_default_mode(table_default_mode)
     total_started_at = time.perf_counter()
     candidate_started_at = time.perf_counter()
     candidate_rules = rule_catalog.get_candidate_rules(column_info)
+    if table_default_mode == "hint_only":
+        candidate_rules = _merge_table_default_hint_candidate(
+            column_info=column_info,
+            rule_catalog=rule_catalog,
+            candidate_rules=candidate_rules,
+        )
     candidate_recall_seconds = time.perf_counter() - candidate_started_at
     visible_candidate_rules = select_visible_candidate_rules(candidate_rules)
 
@@ -32,6 +48,7 @@ def classify_column(column_info, rule_catalog, confidence_threshold=CONFIDENCE_T
             visible_candidate_rules=visible_candidate_rules,
             llm_result={},
             decision_stage="review_required",
+            table_default_mode=table_default_mode,
         )
 
     program_model = "program_unique_candidate"
@@ -49,7 +66,7 @@ def classify_column(column_info, rule_catalog, confidence_threshold=CONFIDENCE_T
             candidate_rules=candidate_rules,
             visible_candidate_rules=visible_candidate_rules,
         )
-    if not program_result:
+    if not program_result and table_default_mode == "auto_accept":
         program_model = "program_table_default"
         program_result = _build_table_default_result(
             column_info=column_info,
@@ -70,6 +87,7 @@ def classify_column(column_info, rule_catalog, confidence_threshold=CONFIDENCE_T
                 "llm_elapsed_seconds": 0,
             },
             decision_stage=program_model,
+            table_default_mode=table_default_mode,
         )
 
     llm_result = classify_column_with_llm(
@@ -99,6 +117,7 @@ def classify_column(column_info, rule_catalog, confidence_threshold=CONFIDENCE_T
             visible_candidate_rules=visible_candidate_rules,
             llm_result=llm_result,
             decision_stage="llm_accept",
+            table_default_mode=table_default_mode,
         )
 
     result = _build_review_result(
@@ -115,6 +134,7 @@ def classify_column(column_info, rule_catalog, confidence_threshold=CONFIDENCE_T
         visible_candidate_rules=visible_candidate_rules,
         llm_result=llm_result,
         decision_stage="review_required",
+        table_default_mode=table_default_mode,
     )
 
 
@@ -320,6 +340,37 @@ def _build_table_default_result(column_info, rule_catalog, candidate_rules):
     )
 
 
+def _merge_table_default_hint_candidate(column_info, rule_catalog, candidate_rules):
+    default_path = str(column_info.get("default_classification_path", "")).strip()
+    if not default_path or _is_exact_technical_identifier(column_info):
+        return candidate_rules
+
+    matched_rule = rule_catalog.get_rule_by_path(default_path)
+    if matched_rule is None:
+        return candidate_rules
+
+    merged_candidates = [copy.deepcopy(candidate) for candidate in candidate_rules]
+    top_score = max(
+        [_to_float(candidate.get("program_match_score")) or 0 for candidate in merged_candidates]
+        or [0]
+    )
+    hint_score = round(max(1.5, min(top_score, 8.0)), 2)
+
+    existing_candidate = _find_candidate_by_path(merged_candidates, default_path)
+    if existing_candidate is not None:
+        existing_candidate["table_default_hint"] = True
+        existing_candidate["table_default_hint_score"] = hint_score
+        return merged_candidates
+
+    hint_candidate = copy.deepcopy(matched_rule)
+    hint_candidate["program_match_score"] = hint_score
+    hint_candidate["candidate_rank"] = len(merged_candidates) + 1
+    hint_candidate["table_default_hint"] = True
+    hint_candidate["table_default_hint_score"] = hint_score
+    merged_candidates.append(hint_candidate)
+    return merged_candidates
+
+
 def _find_candidate_by_path(candidate_rules, classification_path):
     for candidate in candidate_rules:
         if candidate.get("classification_path") == classification_path:
@@ -378,6 +429,7 @@ def _with_runtime_info(
     visible_candidate_rules,
     llm_result,
     decision_stage,
+    table_default_mode,
 ):
     result["candidate_recall_seconds"] = round(candidate_recall_seconds, 3)
     result["classifier_llm_seconds"] = round(
@@ -388,6 +440,7 @@ def _with_runtime_info(
     result["candidate_count"] = len(candidate_rules)
     result["visible_candidate_count"] = len(visible_candidate_rules)
     result["classifier_model"] = llm_result.get("model", "")
+    result["table_default_mode"] = table_default_mode
     result["decision_stage"] = decision_stage
     result["decision_reason"] = _decision_reason(result)
     result["decision_evidence"] = _decision_evidence(
@@ -439,6 +492,8 @@ def _candidate_diagnostics(candidate_rules):
             "experience_hint_existing_candidate": bool(
                 rule.get("experience_hint_existing_candidate", False)
             ),
+            "table_default_hint": bool(rule.get("table_default_hint", False)),
+            "table_default_hint_score": rule.get("table_default_hint_score", ""),
             "table_profile_score": rule.get("table_profile_score", ""),
             "table_profile_support": rule.get("table_profile_support", ""),
             "table_profile_support_ratio": rule.get(
@@ -501,6 +556,18 @@ def _table_default_trace(result, candidate_rules):
         return []
 
     parts = [f"default_path={default_path}"]
+    mode = result.get("table_default_mode", DEFAULT_TABLE_DEFAULT_MODE)
+    if mode == "off":
+        parts.append("table_default_skipped=mode_off")
+        return parts
+
+    if mode == "hint_only":
+        if _is_exact_technical_identifier(result):
+            parts.append("table_default_skipped=technical_identifier")
+        else:
+            parts.append("table_default=hint_only")
+        return parts
+
     if result.get("decision_stage") == "program_table_default":
         parts.append("table_default=accepted")
         return parts
@@ -544,11 +611,24 @@ def _candidate_sources(candidate):
     sources = []
     if candidate.get("experience_hint_name"):
         sources.append("experience_hint")
+    if candidate.get("table_default_hint"):
+        sources.append("table_default_hint")
     if candidate.get("table_profile_score") not in (None, ""):
         sources.append("table_profile")
     if candidate.get("program_match_score") not in (None, ""):
         sources.append("semantic_score")
     return sources
+
+
+def _normalize_table_default_mode(value):
+    mode = str(
+        value
+        or os.getenv("TABLE_DEFAULT_MODE", DEFAULT_TABLE_DEFAULT_MODE)
+        or DEFAULT_TABLE_DEFAULT_MODE
+    ).strip().lower()
+    if mode not in TABLE_DEFAULT_MODES:
+        return DEFAULT_TABLE_DEFAULT_MODE
+    return mode
 
 
 def _to_float(value):

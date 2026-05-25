@@ -64,6 +64,11 @@ def select_visible_candidate_rules(candidate_rules):
     _append_visible_candidates(
         visible_rules,
         included_paths,
+        [rule for rule in scanned_rules if _is_table_default_hint_candidate(rule)],
+    )
+    _append_visible_candidates(
+        visible_rules,
+        included_paths,
         [rule for rule in scanned_rules if _is_strong_field_match_candidate(rule)],
     )
     _append_visible_candidates(
@@ -100,8 +105,16 @@ def _is_table_profile_candidate(rule):
     return rule.get("table_profile_score") is not None
 
 
+def _is_table_default_hint_candidate(rule):
+    return bool(rule.get("table_default_hint"))
+
+
 def _is_strong_field_match_candidate(rule):
-    if _is_table_profile_candidate(rule) or _is_experience_hint_candidate(rule):
+    if (
+        _is_table_profile_candidate(rule)
+        or _is_experience_hint_candidate(rule)
+        or _is_table_default_hint_candidate(rule)
+    ):
         return False
 
     try:
@@ -230,8 +243,10 @@ def _build_messages(column_info, candidate_rules):
         "如果 table/column 是缩写、编码或泛词，降低权重；可读、具体的中文业务描述权重更高。"
         "核心任务是比较字段业务语义与候选 path、description_terms、context_terms 的匹配程度。"
         "description_terms 来自人工规则 Excel；context_terms 来自可选补充规则表，只能辅助判断。"
-        "source_tags/evidence 解释候选来源：field_match 是字段证据，experience_hint 是配置经验，table_profile 是同表主题。"
-        "明确字段对象或 experience_hint 与 table_profile 冲突时，优先字段对象和 experience_hint；table_profile 只能辅助低语义字段。"
+        "source_tags/evidence 解释候选来源：field_match 是字段证据，experience_hint 是配置经验，"
+        "table_default_hint 是表级默认路径提示，table_profile 是同表主题。"
+        "明确字段对象或 experience_hint 与 table_default_hint/table_profile 冲突时，"
+        "优先字段对象和 experience_hint；table_default_hint/table_profile 只能辅助低语义字段。"
         "rank/score 是程序召回参考；没有明确语义冲突时优先靠前候选。"
         "当宽泛业务域候选与更具体的数据对象候选冲突时，优先匹配字段中明确出现的具体对象。"
         "interface/api/返回/响应/query result 优先接口或查询类候选。"
@@ -283,12 +298,15 @@ def _candidate_source_tags(rule):
         (
             not _is_experience_hint_candidate(rule)
             and not _is_table_profile_candidate(rule)
+            and not _is_table_default_hint_candidate(rule)
         )
         or rule.get("experience_hint_existing_candidate")
     ):
         tags.append("field_match")
     if _is_experience_hint_candidate(rule):
         tags.append("experience_hint")
+    if _is_table_default_hint_candidate(rule):
+        tags.append("table_default_hint")
     if _is_table_profile_candidate(rule):
         tags.append("table_profile")
     return tags
@@ -306,6 +324,12 @@ def _candidate_evidence(rule):
                 name=rule.get("experience_hint_name", ""),
                 match_type=rule.get("experience_hint_type", ""),
                 score=rule.get("experience_hint_score", ""),
+            )
+        )
+    if _is_table_default_hint_candidate(rule):
+        evidence.append(
+            "table_default_hint score={score}".format(
+                score=rule.get("table_default_hint_score", ""),
             )
         )
     if _is_table_profile_candidate(rule):

@@ -15,6 +15,7 @@ DEFAULT_RULES = Path("/Users/ericcai/Desktop/internfiles/分类分级标准.xlsx
 DEFAULT_OUTPUT = PROJECT_ROOT / "reports" / "classification_results.csv"
 SEARCH_HINTS_MODES = {"off", "always", "auto"}
 TABLE_CONTEXT_MODES = {"off", "auto"}
+TABLE_DEFAULT_MODES = {"off", "hint_only", "auto_accept"}
 RESULT_COLUMNS = [
     "table_name",
     "column_name",
@@ -29,6 +30,7 @@ RESULT_COLUMNS = [
     "confidence",
     "review_required",
     "failure_reason",
+    "table_default_mode",
     "decision_stage",
     "decision_reason",
     "decision_evidence",
@@ -87,6 +89,7 @@ def main():
         rule_catalog=rule_catalog,
         classify_column=classify_column,
         workers=args.classifier_workers,
+        table_default_mode=args.table_default_mode,
     )
     output_df = pd.DataFrame(
         [_flatten_result(result) for result in results],
@@ -108,6 +111,7 @@ def main():
         search_hints_status=search_hints_status,
         table_context_status=table_context_status,
         table_context_seconds=table_context_seconds,
+        table_default_mode=args.table_default_mode,
         experience_hints_count=len(rule_catalog.experience_hints),
         elapsed_seconds=elapsed_seconds,
     )
@@ -156,6 +160,16 @@ def parse_args():
         help="Optional CSV/XLSX with table-level business context and priors.",
     )
     parser.add_argument(
+        "--table-default-mode",
+        choices=sorted(TABLE_DEFAULT_MODES),
+        default=os.getenv("TABLE_DEFAULT_MODE", "auto_accept"),
+        help=(
+            "How to use table metadata default_classification_path: "
+            "auto_accept accepts eligible defaults, hint_only exposes it as "
+            "LLM evidence only, off ignores it."
+        ),
+    )
+    parser.add_argument(
         "--experience-hints",
         default=None,
         help="Optional CSV/XLSX with configurable industry experience hints.",
@@ -192,11 +206,21 @@ def _prepare_table_metadata(
     return enrich_column_infos_with_table_metadata(column_infos, metadata_by_table)
 
 
-def _classify_rows(column_infos, rule_catalog, classify_column, workers):
+def _classify_rows(
+    column_infos,
+    rule_catalog,
+    classify_column,
+    workers,
+    table_default_mode,
+):
     workers = max(1, int(workers or 1))
     if workers == 1 or len(column_infos) <= 1:
         return [
-            classify_column(column_info, rule_catalog)
+            classify_column(
+                column_info,
+                rule_catalog,
+                table_default_mode=table_default_mode,
+            )
             for column_info in column_infos
         ]
 
@@ -204,7 +228,12 @@ def _classify_rows(column_infos, rule_catalog, classify_column, workers):
     futures = {}
     with ThreadPoolExecutor(max_workers=workers) as executor:
         for index, column_info in enumerate(column_infos):
-            future = executor.submit(classify_column, column_info, rule_catalog)
+            future = executor.submit(
+                classify_column,
+                column_info,
+                rule_catalog,
+                table_default_mode=table_default_mode,
+            )
             futures[future] = index
 
         for future in as_completed(futures):
@@ -230,6 +259,7 @@ def _print_summary(
     search_hints_status,
     table_context_status,
     table_context_seconds,
+    table_default_mode,
     experience_hints_count,
     elapsed_seconds,
 ):
@@ -239,6 +269,7 @@ def _print_summary(
     print(f"total: {len(output_df)}")
     print(f"classified: {int(output_df['classification_path'].astype(bool).sum())}")
     print(f"review_required: {int(output_df['review_required'].sum())}")
+    print(f"table_default_mode: {table_default_mode}")
     print(f"experience_hints_count: {experience_hints_count}")
     if table_metadata_status.get("enabled"):
         print(f"table_metadata_tables: {table_metadata_status.get('tables', 0)}")

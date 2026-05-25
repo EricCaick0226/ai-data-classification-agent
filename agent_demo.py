@@ -53,6 +53,7 @@ def main():
         search_hints_mode=args.search_hints_mode,
         search_hints_batch_size=args.search_hints_batch_size,
         table_context_mode=args.table_context_mode,
+        table_default_mode=args.table_default_mode,
         classifier_workers=args.classifier_workers,
     )
 

@@ -20,6 +20,7 @@ DEFAULT_RULES = Path("/Users/ericcai/Desktop/internfiles/分类分级标准.xlsx
 DEFAULT_OUTPUT = PROJECT_ROOT / "reports" / "classification_report.md"
 SEARCH_HINTS_MODES = {"off", "always", "auto"}
 TABLE_CONTEXT_MODES = {"off", "auto"}
+TABLE_DEFAULT_MODES = {"off", "hint_only", "auto_accept"}
 
 
 def create_plan(
@@ -31,6 +32,7 @@ def create_plan(
     table_metadata_path=None,
     search_hints_mode="off",
     table_context_mode="auto",
+    table_default_mode="auto_accept",
 ):
     plan = [
         {
@@ -63,6 +65,7 @@ def create_plan(
                 "table_metadata_path": table_metadata_path or "",
                 "search_hints_mode": search_hints_mode,
                 "table_context_mode": table_context_mode,
+                "table_default_mode": table_default_mode,
             },
         },
         {
@@ -113,6 +116,7 @@ def run_agent(
     search_hints_mode="off",
     search_hints_batch_size=None,
     table_context_mode="auto",
+    table_default_mode="auto_accept",
     classifier_workers=None,
 ):
     agent_name = "ColumnClassificationAgent"
@@ -136,6 +140,7 @@ def run_agent(
         table_metadata_path=table_metadata_path,
         search_hints_mode=search_hints_mode,
         table_context_mode=table_context_mode,
+        table_default_mode=table_default_mode,
     )
     for step in plan:
         print(f"[Agent] {step['step']}. {step['name']}: {step['purpose']}")
@@ -218,6 +223,7 @@ def run_agent(
         column_infos=column_infos,
         rule_catalog=rule_catalog,
         workers=classifier_workers,
+        table_default_mode=table_default_mode,
     )
 
     print(f"[Executor] Processed {len(classification_results)} columns.")
@@ -262,6 +268,7 @@ def run_agent(
             "table_metadata": table_metadata_status,
             "search_hints": search_hints_status,
             "table_context": table_context_status,
+            "table_default_mode": table_default_mode,
         },
         "summary": summary,
         "results": classification_results,
@@ -282,7 +289,12 @@ def _apply_table_metadata(table_metadata_path, column_infos):
     return enrich_column_infos_with_table_metadata(column_infos, metadata_by_table)
 
 
-def _classify_each_column(column_infos, rule_catalog, workers=None):
+def _classify_each_column(
+    column_infos,
+    rule_catalog,
+    workers=None,
+    table_default_mode="auto_accept",
+):
     print("\n[Executor] Classifying columns")
     workers = workers or _classifier_workers()
     if workers > 1 and len(column_infos) > 1:
@@ -291,21 +303,38 @@ def _classify_each_column(column_infos, rule_catalog, workers=None):
             column_infos=column_infos,
             rule_catalog=rule_catalog,
             workers=workers,
+            table_default_mode=table_default_mode,
         )
 
     classification_results = []
     for column_info in column_infos:
-        classification_results.append(_classify_one_column(column_info, rule_catalog))
+        classification_results.append(
+            _classify_one_column(
+                column_info,
+                rule_catalog,
+                table_default_mode=table_default_mode,
+            )
+        )
 
     return classification_results
 
 
-def _classify_each_column_parallel(column_infos, rule_catalog, workers):
+def _classify_each_column_parallel(
+    column_infos,
+    rule_catalog,
+    workers,
+    table_default_mode,
+):
     classification_results = [None] * len(column_infos)
     futures = {}
     with ThreadPoolExecutor(max_workers=workers) as executor:
         for index, column_info in enumerate(column_infos):
-            future = executor.submit(_classify_one_column, column_info, rule_catalog)
+            future = executor.submit(
+                _classify_one_column,
+                column_info,
+                rule_catalog,
+                table_default_mode,
+            )
             futures[future] = index
 
         for future in as_completed(futures):
@@ -314,17 +343,30 @@ def _classify_each_column_parallel(column_infos, rule_catalog, workers):
     return classification_results
 
 
-def _classify_one_column(column_info, rule_catalog):
+def _classify_one_column(
+    column_info,
+    rule_catalog,
+    table_default_mode="auto_accept",
+):
     try:
-        return classify_column(column_info, rule_catalog)
+        return classify_column(
+            column_info,
+            rule_catalog,
+            table_default_mode=table_default_mode,
+        )
     except Exception as exc:
         return _classification_error_result(
             column_info=column_info,
             failure_reason=str(exc),
+            table_default_mode=table_default_mode,
         )
 
 
-def _classification_error_result(column_info, failure_reason):
+def _classification_error_result(
+    column_info,
+    failure_reason,
+    table_default_mode="auto_accept",
+):
     return {
         "table_name": column_info.get("table_name", ""),
         "column_name": column_info.get("column_name", ""),
@@ -339,6 +381,7 @@ def _classification_error_result(column_info, failure_reason):
         "confidence": 0,
         "review_required": True,
         "failure_reason": failure_reason,
+        "table_default_mode": table_default_mode,
         "candidate_paths": [],
     }
 
@@ -422,6 +465,16 @@ def parse_args():
         help="Whether to add generic same-table candidate context.",
     )
     parser.add_argument(
+        "--table-default-mode",
+        choices=sorted(TABLE_DEFAULT_MODES),
+        default=os.getenv("TABLE_DEFAULT_MODE", "auto_accept"),
+        help=(
+            "How to use table metadata default_classification_path: "
+            "auto_accept accepts eligible defaults, hint_only exposes it as "
+            "LLM evidence only, off ignores it."
+        ),
+    )
+    parser.add_argument(
         "--classifier-workers",
         type=int,
         default=_classifier_workers(),
@@ -466,6 +519,7 @@ if __name__ == "__main__":
         search_hints_mode=args.search_hints_mode,
         search_hints_batch_size=args.search_hints_batch_size,
         table_context_mode=args.table_context_mode,
+        table_default_mode=args.table_default_mode,
         classifier_workers=args.classifier_workers,
     )
 

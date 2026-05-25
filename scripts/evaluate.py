@@ -38,6 +38,7 @@ RESULT_COLUMNS = [
     "all_ok",
     "confidence",
     "failure_reason",
+    "table_default_mode",
     "expected_candidate_rank",
     "top_5_candidates",
     "basis",
@@ -54,6 +55,7 @@ RESULT_COLUMNS = [
 ]
 SEARCH_HINTS_MODES = {"off", "always", "auto"}
 TABLE_CONTEXT_MODES = {"off", "auto"}
+TABLE_DEFAULT_MODES = {"off", "hint_only", "auto_accept"}
 
 
 def main():
@@ -114,6 +116,7 @@ def main():
         classify_column=classify_column,
         workers=args.classifier_workers,
         quiet=args.quiet,
+        table_default_mode=args.table_default_mode,
     )
 
     elapsed_seconds = time.perf_counter() - started_at
@@ -132,6 +135,7 @@ def main():
         table_context_seconds=table_context_seconds,
         table_metadata_path=args.table_metadata,
         table_metadata_status=table_metadata_status,
+        table_default_mode=args.table_default_mode,
         experience_hints_path=args.experience_hints,
         experience_hints_count=len(rule_catalog.experience_hints),
         classifier_workers=args.classifier_workers,
@@ -193,6 +197,16 @@ def parse_args():
             "Optional CSV/XLSX with table_name, table_business_description, "
             "subject_type, business_domain, default_classification_path, "
             "and confidence columns."
+        ),
+    )
+    parser.add_argument(
+        "--table-default-mode",
+        choices=sorted(TABLE_DEFAULT_MODES),
+        default=os.getenv("TABLE_DEFAULT_MODE", "auto_accept"),
+        help=(
+            "How to use table metadata default_classification_path: "
+            "auto_accept accepts eligible defaults, hint_only exposes it as "
+            "LLM evidence only, off ignores it."
         ),
     )
     parser.add_argument(
@@ -304,6 +318,7 @@ def _evaluate_rows(
     classify_column,
     workers,
     quiet,
+    table_default_mode,
 ):
     workers = max(1, int(workers or 1))
     total_rows = len(eval_rows)
@@ -314,6 +329,7 @@ def _evaluate_rows(
             rule_catalog=rule_catalog,
             classify_column=classify_column,
             quiet=quiet,
+            table_default_mode=table_default_mode,
         )
 
     if not quiet:
@@ -332,6 +348,7 @@ def _evaluate_rows(
                 column_info,
                 rule_catalog,
                 row,
+                table_default_mode,
             )
             futures[future] = index
 
@@ -354,6 +371,7 @@ def _evaluate_rows_sequential(
     rule_catalog,
     classify_column,
     quiet,
+    table_default_mode,
 ):
     results = []
     total_rows = len(eval_rows)
@@ -369,6 +387,7 @@ def _evaluate_rows_sequential(
             column_info=column_info,
             rule_catalog=rule_catalog,
             row=row,
+            table_default_mode=table_default_mode,
         )
         results.append(compared)
 
@@ -381,9 +400,19 @@ def _evaluate_rows_sequential(
     return results
 
 
-def _classify_and_compare(classify_column, column_info, rule_catalog, row):
+def _classify_and_compare(
+    classify_column,
+    column_info,
+    rule_catalog,
+    row,
+    table_default_mode,
+):
     row_started_at = time.perf_counter()
-    actual = classify_column(column_info, rule_catalog)
+    actual = classify_column(
+        column_info,
+        rule_catalog,
+        table_default_mode=table_default_mode,
+    )
     compared = _compare_result(row, actual)
     return compared, time.perf_counter() - row_started_at
 
@@ -513,6 +542,7 @@ def _compare_result(row, actual):
         "all_ok": path_ok and level_ok and review_ok,
         "confidence": actual.get("confidence", 0),
         "failure_reason": actual.get("failure_reason", ""),
+        "table_default_mode": actual.get("table_default_mode", ""),
         "expected_candidate_rank": expected_candidate_rank,
         "top_5_candidates": _format_top_candidates(candidate_diagnostics, 5),
         "basis": actual.get("basis", ""),
@@ -542,6 +572,7 @@ def _build_summary(
     table_context_seconds,
     table_metadata_path,
     table_metadata_status,
+    table_default_mode,
     experience_hints_path,
     experience_hints_count,
     classifier_workers,
@@ -559,6 +590,7 @@ def _build_summary(
         "table_metadata_tables": table_metadata_status.get("tables", 0),
         "table_metadata_matched_tables": table_metadata_status.get("matched_tables", 0),
         "table_metadata_matched_columns": table_metadata_status.get("matched_columns", 0),
+        "table_default_mode": table_default_mode,
         "experience_hints": experience_hints_path or "",
         "experience_hints_count": experience_hints_count,
         "table_context_mode": table_context_mode,
@@ -602,6 +634,7 @@ def _print_summary(summary, result_df):
     if summary.get("experience_hints"):
         print(f"experience_hints: {summary['experience_hints']}")
         print(f"experience_hints_count: {summary['experience_hints_count']}")
+    print(f"table_default_mode: {summary['table_default_mode']}")
     print(f"table_context_mode: {summary['table_context_mode']}")
     print(f"table_context_tables: {summary['table_context_tables']}")
     print(f"table_context_seconds: {summary['table_context_seconds']}")

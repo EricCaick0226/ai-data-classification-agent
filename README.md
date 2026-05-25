@@ -68,6 +68,7 @@ export SEARCH_HINTS_MAX_TOKENS="220"
 export CLASSIFIER_WORKERS="3"
 export CLASSIFIER_CANDIDATE_LIMIT="7"
 export CLASSIFIER_MAX_TOKENS="300"
+export TABLE_DEFAULT_MODE="auto_accept"
 ```
 
 Check model availability and latency before running larger evaluations:
@@ -85,6 +86,15 @@ answers.
 | Rule context | `configs/rule_context/shanghai_rule_context.xlsx` | Adds searchable terms for standard rule paths |
 | Experience hints | `configs/hints/healthcare_experience_hints_sample.csv` | Adds industry field-object experience such as doctor, patient, time, address, and institution fields |
 | Table metadata | `configs/hints/shanghai_table_metadata_sample.csv` | Adds table-level task context and default business path priors |
+
+`TABLE_DEFAULT_MODE` controls how strongly the table metadata
+`default_classification_path` is used:
+
+| Mode | Behavior |
+|---|---|
+| `auto_accept` | Accept eligible table defaults programmatically |
+| `hint_only` | Add the table default as LLM evidence, but do not accept it in code |
+| `off` | Ignore the table default path for classification decisions |
 
 Install dependencies:
 
@@ -104,6 +114,7 @@ python3 scripts/classify.py \
   --experience-hints configs/hints/healthcare_experience_hints_sample.csv \
   --table-metadata configs/hints/shanghai_table_metadata_sample.csv \
   --table-context-mode auto \
+  --table-default-mode hint_only \
   --output reports/classification_results.csv
 ```
 
@@ -116,6 +127,7 @@ python agent_demo.py \
   --rule-context configs/rule_context/shanghai_rule_context.xlsx \
   --experience-hints configs/hints/healthcare_experience_hints_sample.csv \
   --table-metadata configs/hints/shanghai_table_metadata_sample.csv \
+  --table-default-mode hint_only \
   --output reports/classification_report.md
 ```
 
