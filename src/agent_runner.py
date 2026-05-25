@@ -4,42 +4,84 @@ import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from agent_executor import execute_tool
+from classifier import classify_column
+from csv_analyzer import read_column_metadata
+from hints.table_metadata import (
+    enrich_column_infos_with_table_metadata,
+    load_table_metadata,
+)
+from report_generator import generate_report
+from rules import load_rule_catalog
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_INPUT = PROJECT_ROOT / "data" / "examples" / "sample_column_metadata.csv"
 DEFAULT_RULES = Path("/Users/ericcai/Desktop/internfiles/分类分级标准.xlsx")
 DEFAULT_OUTPUT = PROJECT_ROOT / "reports" / "classification_report.md"
+SEARCH_HINTS_MODES = {"off", "always", "auto"}
+TABLE_CONTEXT_MODES = {"off", "auto"}
 
 
-def create_plan(input_path, rules_path, output_path):
-    return [
+def create_plan(
+    input_path,
+    rules_path,
+    output_path,
+    rule_context_path=None,
+    experience_hints_path=None,
+    table_metadata_path=None,
+    search_hints_mode="off",
+    table_context_mode="auto",
+):
+    plan = [
         {
             "step": 1,
-            "tool_name": "read_column_metadata",
+            "name": "read_column_metadata",
             "purpose": "Read database column metadata from CSV or Excel.",
             "args": {"file_path": input_path},
         },
         {
             "step": 2,
-            "tool_name": "load_rule_catalog",
-            "purpose": "Load classification and level rules from rule Excel.",
-            "args": {"excel_path": rules_path},
+            "name": "load_rule_catalog",
+            "purpose": (
+                "Load classification and level rules, then apply rule context "
+                "and experience hints."
+            ),
+            "args": {
+                "excel_path": rules_path,
+                "rule_context_path": rule_context_path or "",
+                "experience_hints_path": experience_hints_path or "",
+            },
         },
         {
             "step": 3,
-            "tool_name": "classify_column",
-            "purpose": "Classify each column with single-column LLM classification.",
-            "args": {},
+            "name": "prepare_context",
+            "purpose": (
+                "Apply table metadata, optional search hints, and same-table "
+                "candidate profiles."
+            ),
+            "args": {
+                "table_metadata_path": table_metadata_path or "",
+                "search_hints_mode": search_hints_mode,
+                "table_context_mode": table_context_mode,
+            },
         },
         {
             "step": 4,
-            "tool_name": "generate_report",
+            "name": "classify_column",
+            "purpose": (
+                "Classify each column with program hints first, then LLM when "
+                "needed."
+            ),
+            "args": {},
+        },
+        {
+            "step": 5,
+            "name": "generate_report",
             "purpose": "Generate standardized Markdown classification report.",
             "args": {"output_path": output_path},
         },
     ]
+    return plan
 
 
 def build_summary(classification_results, report_path):
@@ -65,8 +107,22 @@ def run_agent(
     input_path,
     rules_path,
     output_path,
+    rule_context_path=None,
+    experience_hints_path=None,
+    table_metadata_path=None,
+    search_hints_mode="off",
+    search_hints_batch_size=None,
+    table_context_mode="auto",
+    classifier_workers=None,
 ):
     agent_name = "ColumnClassificationAgent"
+    search_hints_mode = search_hints_mode or os.getenv("LLM_SEARCH_HINTS_MODE", "off")
+    os.environ["LLM_SEARCH_HINTS_MODE"] = search_hints_mode
+    search_hints_batch_size = (
+        search_hints_batch_size
+        if search_hints_batch_size is not None
+        else _search_hints_batch_size()
+    )
 
     print(f"\nAgent: {agent_name}")
     print("[Agent] Building a single-task column classification plan...")
@@ -75,33 +131,71 @@ def run_agent(
         input_path=input_path,
         rules_path=rules_path,
         output_path=output_path,
+        rule_context_path=rule_context_path,
+        experience_hints_path=experience_hints_path,
+        table_metadata_path=table_metadata_path,
+        search_hints_mode=search_hints_mode,
+        table_context_mode=table_context_mode,
     )
     for step in plan:
-        print(f"[Agent] {step['step']}. {step['tool_name']}: {step['purpose']}")
+        print(f"[Agent] {step['step']}. {step['name']}: {step['purpose']}")
 
-    print("\n[Executor] Calling tool: read_column_metadata")
-    metadata_result = execute_tool("read_column_metadata", file_path=input_path)
-    if metadata_result["status"] != "success":
-        return _error_result(agent_name, "Failed to read column metadata.", metadata_result)
+    print("\n[Executor] Reading column metadata")
+    try:
+        column_infos = read_column_metadata(input_path)
+    except Exception as exc:
+        return _error_result(
+            agent_name,
+            "Failed to read column metadata.",
+            {"message": str(exc)},
+        )
 
-    column_infos = metadata_result["result"]
     print(f"[Executor] Loaded {len(column_infos)} columns.")
 
-    print("\n[Executor] Calling tool: load_rule_catalog")
-    rules_result = execute_tool("load_rule_catalog", excel_path=rules_path)
-    if rules_result["status"] != "success":
-        return _error_result(agent_name, "Failed to load rule Excel.", rules_result)
+    try:
+        table_metadata_status = _apply_table_metadata(table_metadata_path, column_infos)
+    except Exception as exc:
+        return _error_result(
+            agent_name,
+            "Failed to load table metadata.",
+            {"message": str(exc)},
+        )
+    if table_metadata_status.get("enabled"):
+        print(
+            "[Executor] Table metadata: "
+            f"tables={table_metadata_status['tables']}, "
+            f"matched_tables={table_metadata_status['matched_tables']}, "
+            f"matched_columns={table_metadata_status['matched_columns']}."
+        )
 
-    rule_catalog = rules_result["result"]
+    print("\n[Executor] Loading rule catalog")
+    try:
+        rule_catalog = load_rule_catalog(
+            rules_path,
+            rule_context_path=rule_context_path,
+            experience_hints_path=experience_hints_path,
+        )
+    except Exception as exc:
+        return _error_result(
+            agent_name,
+            "Failed to load rule Excel.",
+            {"message": str(exc)},
+        )
+
     print(
         "[Executor] Loaded "
         f"{len(rule_catalog.classification_rules)} classification rules and "
         f"{len(rule_catalog.level_rules)} level rules."
     )
+    if rule_catalog.experience_hints:
+        print(
+            f"[Executor] Loaded {len(rule_catalog.experience_hints)} "
+            "experience hints."
+        )
 
     search_hints_status = rule_catalog.prepare_search_hints(
         column_infos,
-        batch_size=_search_hints_batch_size(),
+        batch_size=search_hints_batch_size,
     )
     if search_hints_status.get("enabled"):
         print(
@@ -111,23 +205,33 @@ def run_agent(
             f"batch_calls={search_hints_status['batch_calls']}."
         )
 
+    table_context_status = {"enabled": False}
+    if table_context_mode != "off":
+        table_context_status = rule_catalog.prepare_table_profiles(column_infos)
+        print(
+            "[Executor] Table context: "
+            f"tables={table_context_status['tables']}, "
+            f"profiled_tables={table_context_status['profiled_tables']}."
+        )
+
     classification_results = _classify_each_column(
         column_infos=column_infos,
         rule_catalog=rule_catalog,
+        workers=classifier_workers,
     )
 
     print(f"[Executor] Processed {len(classification_results)} columns.")
 
-    print("\n[Executor] Calling tool: generate_report")
-    report_result = execute_tool(
-        "generate_report",
-        results=classification_results,
-        output_path=output_path,
-    )
-    if report_result["status"] != "success":
-        return _error_result(agent_name, "Failed to generate report.", report_result)
+    print("\n[Executor] Generating report")
+    try:
+        report_path = generate_report(classification_results, output_path)
+    except Exception as exc:
+        return _error_result(
+            agent_name,
+            "Failed to generate report.",
+            {"message": str(exc)},
+        )
 
-    report_path = report_result["result"]
     summary = build_summary(classification_results, report_path)
 
     print("\n[Agent] Task completed.")
@@ -142,23 +246,45 @@ def run_agent(
         "input": {
             "column_metadata_path": input_path,
             "rule_excel_path": rules_path,
+            "rule_context_path": rule_context_path or "",
+            "experience_hints_path": experience_hints_path or "",
+            "table_metadata_path": table_metadata_path or "",
         },
         "plan": plan,
-        "tools_used": [
+        "steps_used": [
             "read_column_metadata",
             "load_rule_catalog",
-            "classify_column",
+            "prepare_context",
+            "classify_columns",
             "generate_report",
         ],
+        "context": {
+            "table_metadata": table_metadata_status,
+            "search_hints": search_hints_status,
+            "table_context": table_context_status,
+        },
         "summary": summary,
         "results": classification_results,
         "message": "Column classification completed.",
     }
 
 
-def _classify_each_column(column_infos, rule_catalog):
-    print("\n[Executor] Calling tool: classify_column for each column")
-    workers = _classifier_workers()
+def _apply_table_metadata(table_metadata_path, column_infos):
+    if not table_metadata_path:
+        return {
+            "enabled": False,
+            "tables": 0,
+            "matched_tables": 0,
+            "matched_columns": 0,
+        }
+
+    metadata_by_table = load_table_metadata(table_metadata_path)
+    return enrich_column_infos_with_table_metadata(column_infos, metadata_by_table)
+
+
+def _classify_each_column(column_infos, rule_catalog, workers=None):
+    print("\n[Executor] Classifying columns")
+    workers = workers or _classifier_workers()
     if workers > 1 and len(column_infos) > 1:
         print(f"[Executor] Classifier workers: {workers}")
         return _classify_each_column_parallel(
@@ -189,19 +315,13 @@ def _classify_each_column_parallel(column_infos, rule_catalog, workers):
 
 
 def _classify_one_column(column_info, rule_catalog):
-    classify_result = execute_tool(
-        "classify_column",
-        column_info=column_info,
-        rule_catalog=rule_catalog,
-    )
-
-    if classify_result["status"] == "success":
-        return classify_result["result"]
-
-    return _classification_error_result(
-        column_info=column_info,
-        failure_reason=classify_result.get("message", "Classification failed."),
-    )
+    try:
+        return classify_column(column_info, rule_catalog)
+    except Exception as exc:
+        return _classification_error_result(
+            column_info=column_info,
+            failure_reason=str(exc),
+        )
 
 
 def _classification_error_result(column_info, failure_reason):
@@ -265,6 +385,48 @@ def parse_args():
         default=None,
         help="Markdown report output path.",
     )
+    parser.add_argument(
+        "--rule-context",
+        default=None,
+        help="Optional workbook that adds searchable context for rule paths.",
+    )
+    parser.add_argument(
+        "--experience-hints",
+        default=None,
+        help="Optional CSV/XLSX with configurable industry experience hints.",
+    )
+    parser.add_argument(
+        "--table-metadata",
+        default=None,
+        help=(
+            "Optional CSV/XLSX with table-level business context and default "
+            "path priors."
+        ),
+    )
+    parser.add_argument(
+        "--search-hints-mode",
+        choices=sorted(SEARCH_HINTS_MODES),
+        default=os.getenv("LLM_SEARCH_HINTS_MODE", "off"),
+        help="Whether to use LLM-generated search hints for candidate recall.",
+    )
+    parser.add_argument(
+        "--search-hints-batch-size",
+        type=int,
+        default=_search_hints_batch_size(),
+        help="How many columns to send in one search-hint request.",
+    )
+    parser.add_argument(
+        "--table-context-mode",
+        choices=sorted(TABLE_CONTEXT_MODES),
+        default="auto",
+        help="Whether to add generic same-table candidate context.",
+    )
+    parser.add_argument(
+        "--classifier-workers",
+        type=int,
+        default=_classifier_workers(),
+        help="How many classifier LLM requests to run concurrently.",
+    )
     return parser.parse_args()
 
 
@@ -298,6 +460,13 @@ if __name__ == "__main__":
         input_path=input_path,
         rules_path=rules_path,
         output_path=output_path,
+        rule_context_path=args.rule_context,
+        experience_hints_path=args.experience_hints,
+        table_metadata_path=args.table_metadata,
+        search_hints_mode=args.search_hints_mode,
+        search_hints_batch_size=args.search_hints_batch_size,
+        table_context_mode=args.table_context_mode,
+        classifier_workers=args.classifier_workers,
     )
 
     print("\nFinal Agent Result:")

@@ -1,6 +1,6 @@
-# AI Column Classification Agent
+# Metadata Classification Agent
 
-This project is a single-task AI Agent for database column classification and sensitivity-level judgment.
+This project is a single-task agent for database column classification and sensitivity-level judgment.
 
 It reads database column metadata, loads a replaceable classification-rule Excel file, uses an OpenAI-compatible LLM API to map each column to an allowed classification path, validates the result against the rule Excel, and generates a standardized Markdown report.
 
@@ -76,8 +76,9 @@ Check model availability and latency before running larger evaluations:
 python3 scripts/check_llm.py --models qwen3.6-27b
 ```
 
-The Shanghai healthcare evaluation uses three optional context configuration
-files:
+The Shanghai healthcare workflow uses three optional context configuration
+files. They are plain configuration, not labels generated from the evaluation
+answers.
 
 | Config | Default sample | Purpose |
 |---|---|---|
@@ -97,12 +98,20 @@ pip install -r requirements.txt
 python agent_demo.py \
   --input data/examples/sample_column_metadata.csv \
   --rules /path/to/分类分级标准.xlsx \
+  --rule-context configs/rule_context/shanghai_rule_context.xlsx \
+  --experience-hints configs/hints/healthcare_experience_hints_sample.csv \
+  --table-metadata configs/hints/shanghai_table_metadata_sample.csv \
   --output reports/classification_report.md
 ```
 
-The Agent classifies columns one by one. This keeps the demo flow simple and easy to inspect.
+The Agent now uses the same context pipeline as the evaluation scripts:
+rule context enriches candidate recall, experience hints handle reusable
+industry patterns, and table metadata supplies task/table-level priors.
 
-If `DASHSCOPE_API_KEY` is not set, the Agent still loads rules, builds candidates, and generates a Markdown report, but every column is marked as `review_required=true` because no trusted LLM judgment was produced.
+If `DASHSCOPE_API_KEY` is not set, the Agent still loads rules, applies
+programmatic context hints, builds candidates, and generates a Markdown report.
+Columns that cannot be accepted by deterministic context rules are marked
+`review_required=true`.
 
 ## Output
 

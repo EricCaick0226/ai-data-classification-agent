@@ -47,6 +47,13 @@ def main():
         input_path=input_path,
         rules_path=rules_path,
         output_path=output_path,
+        rule_context_path=args.rule_context,
+        experience_hints_path=args.experience_hints,
+        table_metadata_path=args.table_metadata,
+        search_hints_mode=args.search_hints_mode,
+        search_hints_batch_size=args.search_hints_batch_size,
+        table_context_mode=args.table_context_mode,
+        classifier_workers=args.classifier_workers,
     )
 
 
