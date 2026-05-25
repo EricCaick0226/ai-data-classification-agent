@@ -350,15 +350,21 @@ class RuleCatalog:
         use_table_profile=True,
         use_experience_hints=True,
     ):
-        if (
+        is_low_semantic_field = (
             _is_low_semantic_technical_field(column_info)
             or _is_attribute_only_semantic_field(column_info)
             or _is_low_information_generic_field(column_info)
-        ):
+        )
+        if is_low_semantic_field:
             if not use_experience_hints:
                 return []
 
-            return self._experience_hint_candidates(column_info, limit)
+            experience_candidates = self._experience_hint_candidates(
+                column_info,
+                limit,
+            )
+            if experience_candidates:
+                return experience_candidates
 
         source_text = _build_column_search_text(column_info)
         scored_rules = _score_rules(source_text, self.classification_rules)
