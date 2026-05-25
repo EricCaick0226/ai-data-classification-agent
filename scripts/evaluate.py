@@ -41,6 +41,10 @@ RESULT_COLUMNS = [
     "expected_candidate_rank",
     "top_5_candidates",
     "basis",
+    "decision_stage",
+    "decision_reason",
+    "decision_evidence",
+    "top_candidate_trace",
     "candidate_count",
     "visible_candidate_count",
     "candidate_recall_seconds",
@@ -466,6 +470,15 @@ def _print_row_finish(compared, elapsed_seconds):
         ),
         flush=True,
     )
+    decision = compared.get("decision_stage") or "<unknown>"
+    evidence = compared.get("decision_evidence") or ""
+    print(
+        "     decision={decision} evidence={evidence}".format(
+            decision=decision,
+            evidence=_truncate_trace(evidence),
+        ),
+        flush=True,
+    )
 
 
 def _compare_result(row, actual):
@@ -503,6 +516,10 @@ def _compare_result(row, actual):
         "expected_candidate_rank": expected_candidate_rank,
         "top_5_candidates": _format_top_candidates(candidate_diagnostics, 5),
         "basis": actual.get("basis", ""),
+        "decision_stage": actual.get("decision_stage", ""),
+        "decision_reason": actual.get("decision_reason", ""),
+        "decision_evidence": actual.get("decision_evidence", ""),
+        "top_candidate_trace": actual.get("top_candidate_trace", ""),
         "candidate_count": actual.get("candidate_count", len(candidate_diagnostics)),
         "visible_candidate_count": actual.get("visible_candidate_count", 0),
         "candidate_recall_seconds": actual.get("candidate_recall_seconds", 0),
@@ -653,15 +670,25 @@ def _candidate_rank(expected_path, candidate_diagnostics):
 def _format_top_candidates(candidate_diagnostics, limit):
     values = []
     for candidate in candidate_diagnostics[:limit]:
+        sources = "+".join(candidate.get("sources", [])) or "semantic_score"
         values.append(
-            "{rank}:{score}:{path}".format(
+            "{rank}:{score}:{sources}:{path}".format(
                 rank=candidate.get("rank", ""),
                 score=candidate.get("score", ""),
+                sources=sources,
                 path=candidate.get("classification_path", ""),
             )
         )
 
     return " | ".join(values)
+
+
+def _truncate_trace(value, limit=180):
+    value = str(value or "").strip()
+    if len(value) <= limit:
+        return value
+
+    return value[: limit - 3] + "..."
 
 
 def _clean_value(value):

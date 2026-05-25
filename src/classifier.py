@@ -31,6 +31,7 @@ def classify_column(column_info, rule_catalog, confidence_threshold=CONFIDENCE_T
             candidate_rules=candidate_rules,
             visible_candidate_rules=visible_candidate_rules,
             llm_result={},
+            decision_stage="review_required",
         )
 
     program_model = "program_unique_candidate"
@@ -68,6 +69,7 @@ def classify_column(column_info, rule_catalog, confidence_threshold=CONFIDENCE_T
                 "model": program_model,
                 "llm_elapsed_seconds": 0,
             },
+            decision_stage=program_model,
         )
 
     llm_result = classify_column_with_llm(
@@ -96,6 +98,7 @@ def classify_column(column_info, rule_catalog, confidence_threshold=CONFIDENCE_T
             candidate_rules=candidate_rules,
             visible_candidate_rules=visible_candidate_rules,
             llm_result=llm_result,
+            decision_stage="llm_accept",
         )
 
     result = _build_review_result(
@@ -111,6 +114,7 @@ def classify_column(column_info, rule_catalog, confidence_threshold=CONFIDENCE_T
         candidate_rules=candidate_rules,
         visible_candidate_rules=visible_candidate_rules,
         llm_result=llm_result,
+        decision_stage="review_required",
     )
 
 
@@ -373,6 +377,7 @@ def _with_runtime_info(
     candidate_rules,
     visible_candidate_rules,
     llm_result,
+    decision_stage,
 ):
     result["candidate_recall_seconds"] = round(candidate_recall_seconds, 3)
     result["classifier_llm_seconds"] = round(
@@ -383,6 +388,14 @@ def _with_runtime_info(
     result["candidate_count"] = len(candidate_rules)
     result["visible_candidate_count"] = len(visible_candidate_rules)
     result["classifier_model"] = llm_result.get("model", "")
+    result["decision_stage"] = decision_stage
+    result["decision_reason"] = _decision_reason(result)
+    result["decision_evidence"] = _decision_evidence(
+        result=result,
+        candidate_rules=candidate_rules,
+        llm_result=llm_result,
+    )
+    result["top_candidate_trace"] = _format_candidate_trace(candidate_rules[:5])
     return result
 
 
@@ -392,6 +405,16 @@ def _column_result_base(column_info):
         "column_name": column_info.get("column_name", ""),
         "column_type": column_info.get("column_type", ""),
         "column_description": column_info.get("column_description", ""),
+        "business_domain": column_info.get("business_domain", ""),
+        "subject_type": column_info.get("subject_type", ""),
+        "default_classification_path": column_info.get(
+            "default_classification_path",
+            "",
+        ),
+        "table_metadata_confidence": column_info.get(
+            "table_metadata_confidence",
+            "",
+        ),
     }
 
 
@@ -408,9 +431,124 @@ def _candidate_diagnostics(candidate_rules):
             "rank": index,
             "score": rule.get("program_match_score"),
             "classification_path": rule["classification_path"],
+            "recommended_level": rule.get("recommended_level", ""),
+            "sources": _candidate_sources(rule),
+            "experience_hint_name": rule.get("experience_hint_name", ""),
+            "experience_hint_type": rule.get("experience_hint_type", ""),
+            "experience_hint_score": rule.get("experience_hint_score", ""),
+            "experience_hint_existing_candidate": bool(
+                rule.get("experience_hint_existing_candidate", False)
+            ),
+            "table_profile_score": rule.get("table_profile_score", ""),
+            "table_profile_support": rule.get("table_profile_support", ""),
+            "table_profile_support_ratio": rule.get(
+                "table_profile_support_ratio",
+                "",
+            ),
         }
         for index, rule in enumerate(candidate_rules, start=1)
     ]
+
+
+def _decision_reason(result):
+    return result.get("failure_reason") or result.get("basis") or ""
+
+
+def _decision_evidence(result, candidate_rules, llm_result):
+    parts = []
+    classification_path = result.get("classification_path", "")
+    accepted_candidate = _find_candidate_by_path(candidate_rules, classification_path)
+    if accepted_candidate:
+        parts.append(
+            "accepted_rank={rank}".format(
+                rank=accepted_candidate.get("candidate_rank", ""),
+            )
+        )
+        parts.append(
+            "accepted_score={score}".format(
+                score=accepted_candidate.get("program_match_score", ""),
+            )
+        )
+        sources = _candidate_sources(accepted_candidate)
+        if sources:
+            parts.append("sources=" + "+".join(sources))
+
+        hint_name = accepted_candidate.get("experience_hint_name", "")
+        if hint_name:
+            parts.append(f"hint={hint_name}")
+
+        table_profile_score = accepted_candidate.get("table_profile_score")
+        if table_profile_score not in (None, ""):
+            parts.append(f"table_profile_score={table_profile_score}")
+            support = accepted_candidate.get("table_profile_support")
+            if support not in (None, ""):
+                parts.append(f"table_profile_support={support}")
+
+    model = llm_result.get("model", "")
+    if model and not model.startswith("program_"):
+        parts.append(f"model={model}")
+
+    table_default_trace = _table_default_trace(result, candidate_rules)
+    if table_default_trace:
+        parts.extend(table_default_trace)
+
+    return "; ".join(str(part) for part in parts if part)
+
+
+def _table_default_trace(result, candidate_rules):
+    default_path = result.get("default_classification_path", "")
+    if not default_path:
+        return []
+
+    parts = [f"default_path={default_path}"]
+    if result.get("decision_stage") == "program_table_default":
+        parts.append("table_default=accepted")
+        return parts
+
+    if _is_exact_technical_identifier(result):
+        parts.append("table_default_skipped=technical_identifier")
+        return parts
+
+    confidence = _to_float(result.get("table_metadata_confidence"))
+    if (
+        confidence is not None
+        and confidence < TABLE_DEFAULT_AUTO_ACCEPT_MIN_CONFIDENCE
+    ):
+        parts.append("table_default_skipped=low_confidence")
+        return parts
+
+    if _find_candidate_by_path(candidate_rules, default_path) is None:
+        parts.append("table_default_skipped=not_in_candidates")
+        return parts
+
+    parts.append("table_default_skipped=other_decision_won")
+    return parts
+
+
+def _format_candidate_trace(candidate_rules):
+    values = []
+    for index, candidate in enumerate(candidate_rules, start=1):
+        sources = "+".join(_candidate_sources(candidate)) or "semantic_score"
+        value = "{rank}:{score}:{sources}:{path}".format(
+            rank=index,
+            score=candidate.get("program_match_score", ""),
+            sources=sources,
+            path=candidate.get("classification_path", ""),
+        )
+        values.append(value)
+
+    return " | ".join(values)
+
+
+def _candidate_sources(candidate):
+    sources = []
+    if candidate.get("experience_hint_name"):
+        sources.append("experience_hint")
+    if candidate.get("table_profile_score") not in (None, ""):
+        sources.append("table_profile")
+    if candidate.get("program_match_score") not in (None, ""):
+        sources.append("semantic_score")
+    return sources
 
 
 def _to_float(value):

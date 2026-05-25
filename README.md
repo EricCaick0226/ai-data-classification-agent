@@ -122,4 +122,11 @@ The Markdown report includes:
 - review-required column count
 - security-level summary
 - review-required list with candidate paths
-- detailed classification table with `classification_path`, `security_level`, `level_name`, `sharing_policy`, `open_policy`, `basis`, `confidence`, and `review_required`
+- detailed classification table with `classification_path`, `security_level`,
+  `level_name`, `sharing_policy`, `open_policy`, `basis`, `decision_stage`,
+  `decision_evidence`, `confidence`, and `review_required`
+
+Evaluation CSV outputs also include `decision_reason`, `top_candidate_trace`,
+and enriched candidate diagnostics so each automatic acceptance or review can
+be traced back to experience hints, table defaults, table profile evidence, or
+semantic candidate scoring.

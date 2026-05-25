@@ -53,15 +53,17 @@ def generate_report(results, output_path="reports/classification_report.md"):
     markdown_lines.append("")
     markdown_lines.append(
         "| Table | Column | Type | Description | Classification Path | "
-        "Security Level | Level Name | Sharing Policy | Open Policy | Basis | Confidence | Review Required |"
+        "Security Level | Level Name | Sharing Policy | Open Policy | Basis | "
+        "Decision | Evidence | Confidence | Review Required |"
     )
-    markdown_lines.append("|---|---|---|---|---|---|---|---|---|---|---:|---|")
+    markdown_lines.append("|---|---|---|---|---|---|---|---|---|---|---|---|---:|---|")
 
     for item in results:
         markdown_lines.append(
             "| {table_name} | {column_name} | {column_type} | {column_description} | "
             "{classification_path} | {security_level} | {level_name} | {sharing_policy} | "
-            "{open_policy} | {basis} | {confidence} | {review_required} |".format(
+            "{open_policy} | {basis} | {decision_stage} | {decision_evidence} | "
+            "{confidence} | {review_required} |".format(
                 table_name=_escape(item.get("table_name")),
                 column_name=_escape(item.get("column_name")),
                 column_type=_escape(item.get("column_type")),
@@ -72,6 +74,8 @@ def generate_report(results, output_path="reports/classification_report.md"):
                 sharing_policy=_escape(item.get("sharing_policy")),
                 open_policy=_escape(item.get("open_policy")),
                 basis=_escape(item.get("basis")),
+                decision_stage=_escape(item.get("decision_stage")),
+                decision_evidence=_escape(item.get("decision_evidence")),
                 confidence=item.get("confidence", ""),
                 review_required=item.get("review_required"),
             )
