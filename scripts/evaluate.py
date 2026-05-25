@@ -73,7 +73,7 @@ def main():
     )
     rule_catalog = load_rule_catalog(
         args.rules,
-        ai_rules_path=args.ai_rules,
+        rule_context_path=args.rule_context,
         experience_hints_path=args.experience_hints,
     )
 
@@ -119,7 +119,7 @@ def main():
         result_df=result_df,
         input_path=args.input,
         rules_path=args.rules,
-        ai_rules_path=args.ai_rules,
+        rule_context_path=args.rule_context,
         elapsed_seconds=elapsed_seconds,
         metrics=metrics,
         search_hints_mode=args.search_hints_mode,
@@ -157,12 +157,18 @@ def parse_args():
         help="Rule Excel path.",
     )
     parser.add_argument(
-        "--ai-rules",
+        "--rule-context",
         default=None,
         help=(
-            "Optional AI-generated rule workbook with classification_rules and "
-            "rule_context sheets. With --rules, it only supplements matching paths."
+            "Optional rule context workbook with classification_rules and "
+            "rule_context sheets. With --rules, it supplements matching paths."
         ),
+    )
+    parser.add_argument(
+        "--ai-rules",
+        dest="rule_context",
+        default=None,
+        help=argparse.SUPPRESS,
     )
     parser.add_argument(
         "--search-hints-mode",
@@ -187,7 +193,8 @@ def parse_args():
         default=None,
         help=(
             "Optional CSV/XLSX with table_name, table_business_description, "
-            "subject_type, and business_domain columns."
+            "subject_type, business_domain, default_classification_path, "
+            "and confidence columns."
         ),
     )
     parser.add_argument(
@@ -515,7 +522,7 @@ def _build_summary(
     result_df,
     input_path,
     rules_path,
-    ai_rules_path,
+    rule_context_path,
     elapsed_seconds,
     metrics,
     search_hints_mode,
@@ -535,7 +542,7 @@ def _build_summary(
     return {
         "input": input_path,
         "rules": rules_path,
-        "ai_rules": ai_rules_path or "",
+        "rule_context": rule_context_path or "",
         "search_hints_mode": search_hints_mode,
         "table_metadata": table_metadata_path or "",
         "table_metadata_tables": table_metadata_status.get("tables", 0),
@@ -567,8 +574,8 @@ def _print_summary(summary, result_df):
     print("Evaluation Summary")
     print(f"input: {summary['input']}")
     print(f"rules: {summary['rules']}")
-    if summary.get("ai_rules"):
-        print(f"ai_rules: {summary['ai_rules']}")
+    if summary.get("rule_context"):
+        print(f"rule_context: {summary['rule_context']}")
     print(f"search_hints_mode: {summary['search_hints_mode']}")
     if summary.get("table_metadata"):
         print(f"table_metadata: {summary['table_metadata']}")

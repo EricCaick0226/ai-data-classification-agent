@@ -56,17 +56,17 @@ def main():
             sheet_name="rule_context",
         )
 
-    print(f"AI rule Excel template written: {output_path}")
+    print(f"Rule context Excel template written: {output_path}")
 
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Create an empty AI rule Excel workbook template."
+        description="Create an empty rule context Excel workbook template."
     )
     parser.add_argument(
         "--output",
-        default="data/rules/ai_rules_template.xlsx",
-        help="Path to write the AI rule Excel template.",
+        default="configs/rule_context/rule_context_template.xlsx",
+        help="Path to write the rule context Excel template.",
     )
     return parser.parse_args()
 

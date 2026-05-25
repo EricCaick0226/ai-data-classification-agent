@@ -77,12 +77,12 @@ def main():
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Validate an AI-generated rule Excel workbook."
+        description="Validate a rule context Excel workbook."
     )
     parser.add_argument(
         "--input",
         required=True,
-        help="AI rule Excel workbook path.",
+        help="Rule context Excel workbook path.",
     )
     return parser.parse_args()
 
@@ -215,7 +215,7 @@ def _clean(value):
 
 
 def _print_result(workbook_path, classification_df, context_df, errors, warnings):
-    print(f"AI Rule Excel Validation: {workbook_path}")
+    print(f"Rule Context Workbook Validation: {workbook_path}")
     print(f"classification_rules rows: {len(classification_df)}")
     print(f"rule_context rows: {len(context_df)}")
     if warnings:

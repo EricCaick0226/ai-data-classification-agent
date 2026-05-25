@@ -76,6 +76,15 @@ Check model availability and latency before running larger evaluations:
 python3 scripts/check_llm.py --models qwen3.6-27b
 ```
 
+The Shanghai healthcare evaluation uses three optional context configuration
+files:
+
+| Config | Default sample | Purpose |
+|---|---|---|
+| Rule context | `configs/rule_context/shanghai_rule_context.xlsx` | Adds searchable terms for standard rule paths |
+| Experience hints | `configs/hints/healthcare_experience_hints_sample.csv` | Adds industry field-object experience such as doctor, patient, time, address, and institution fields |
+| Table metadata | `configs/hints/shanghai_table_metadata_sample.csv` | Adds table-level task context and default business path priors |
+
 Install dependencies:
 
 ```bash

@@ -8,7 +8,7 @@ import pandas as pd
 
 DEFAULT_RULES = Path("/Users/ericcai/Desktop/internfiles/分类分级标准.xlsx")
 DEFAULT_OCR_DIR = Path("/private/tmp/shanghai_ocr_full")
-DEFAULT_OUTPUT = Path("data/rules/shanghai_ai_rules.xlsx")
+DEFAULT_OUTPUT = Path("configs/rule_context/shanghai_rule_context_generated.xlsx")
 
 CLASSIFICATION_COLUMNS = [
     "一级分类",
@@ -105,7 +105,7 @@ def main():
         path = " / ".join(parts)
         recommended_level = _clean(row.get("推荐分级"))
         description = _clean(row.get("分类说明"))
-        split = _split_ai_path(parts)
+        split = _split_rule_context_path(parts)
         context = _find_pdf_context(parts, ocr_pages)
 
         classification_rows.append(
@@ -154,14 +154,14 @@ def main():
             sheet_name="rule_context",
         )
 
-    print(f"AI rule Excel written: {output_path}")
+    print(f"Rule context Excel written: {output_path}")
     print(f"classification_rules rows: {len(classification_rows)}")
     print(f"rule_context rows: {len(context_rows)}")
 
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Build a full AI-rule workbook from standard paths plus PDF OCR text."
+        description="Build a rule context workbook from standard paths plus PDF OCR text."
     )
     parser.add_argument(
         "--rules",
@@ -176,7 +176,7 @@ def parse_args():
     parser.add_argument(
         "--output",
         default=str(DEFAULT_OUTPUT),
-        help="Output AI rule Excel path.",
+        help="Output rule context Excel path.",
     )
     return parser.parse_args()
 
@@ -266,7 +266,7 @@ def _classification_parts(row):
     return [part for part in parts if part]
 
 
-def _split_ai_path(parts):
+def _split_rule_context_path(parts):
     return {
         "资源属性": parts[0] if len(parts) > 0 else "",
         "类": parts[1] if len(parts) > 1 else "",
